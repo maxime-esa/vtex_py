@@ -1,94 +1,102 @@
 # VTEX (Python / PySide6)
 
-A Linux-ready Python and PySide6 port of **VTEX**, the classic MS-DOS Minitel 2 Videotex (`.VDT`, `.PAG`, etc.) page decoder, viewer, and interactive terminal emulator originally written in Turbo Pascal by **Thierry Jaouen**.
+*[English version](README_ENGLISH.md)*
 
-## Features
+Portage Python et PySide6 pour Linux de **VTEX**, le décodeur, visualiseur de pages Vidéotex Minitel 2 (`.VDT`, `.PAG`, etc.) et émulateur interactif initialement écrit en Turbo Pascal pour MS-DOS par **Thierry Jaouen**.
 
-- **Faithful Minitel 2 Videotex emulation**:
-  - 40×25 screen (line 0 status bar with the classic inverted `C` indicator + 24 display rows).
-  - Complete **G0** alphanumeric, **G1** joint/disjoint semi-graphic mosaic, and **G2** accented/symbol character sets using the exact 8×10 bitmap matrices from VTEX.
-  - Full **DRCS** (`G'0` and `G'1`) downloadable custom character set support.
-  - Double-width, double-height, and double-size characters (with authentic two-row complement attribute handling).
-  - Serial/latent attributes & delimiters (background color, underline/disjoint, masking), inverse video, blinking text, and full-screen masking (`ESC # SP X` / `ESC # SP _`).
-  - Support for `REP`, `CAN`, `PRO1`–`PRO3`, `ISO 2022`, and `ISO 6429` (`CSI`) control sequences.
-- **Authentic Palettes**: Instant toggle (`F1`) between Minitel luminance-ordered **Greyscale** and **VGA Color** palettes matching `VIDEO60`'s original 6-bit DAC tables.
-- **1200-Baud Playback**: Replay pages instantaneously (`Home`) or at authentic **1200 baud** (`Ctrl+Home`, pressing any key completes rendering immediately).
-- **Minitel Character Inspector**: Inspect any cell via arrow keys or mouse click — displays line/column and US addressing codes (`L:yy C:xx [XY]`), character set & hex code (`G0`, `G1`, `G2`, `G'0`, `G'1`, `VIDE`, `COMPLEM.`), enlarged 8×10 pixel bitmap preview, and all Videotex attributes.
-- **Interactive Minitel Keyboard**: Type directly into the Minitel screen (`Esc`, `Ctrl+L` to clear, printable ASCII, etc.).
-- **MultiM Multi-Page Animations & Scripts**:
-  - Parses **MultiM v2.26** sequence files (such as extensionless `^DESSIN` / `^DESSINB` scripts referencing `.001`..`.NNN` Videotex page sequences) as well as `.DES` / `.MLM` MultiM drawing scripts (`^LOCATE`, `^LIGNE`, `^FF`, `^GRAPH`, `^TEXTE`, `^*`, `^$`, `^REP`, `^AFFICHE`, `^DELAY`, `^PAUSE`, and numeric command IDs).
-  - Automatic animated playback with speed selection (`300 bauds (¼×)`, `600 bauds (½×)`, `1200 bauds`, `4800 bauds`, or instant slideshow), frame slider, Play/Pause (`F2`), frame stepping (`Ctrl+Left` / `Ctrl+Right`), and loop toggle.
-- **Single-File Animation Recording**: Record the progressive rendering of any MultiM animation (or single `.VDT` page at any baud rate) into a single lossless **Animated GIF (`.gif`)**, **Animated WebP (`.webp`)**, **APNG (`.apng`)**, or **MP4 / WebM** video (when `ffmpeg` is installed) — from both the GUI (`⏺ Enregistrer...` / `Fichier -> Enregistrer l'animation`) and the CLI (`--record`, `--speed`).
-- **Desktop & CLI Ergonomics**: File/folder picker, drag-and-drop, clickable page list, and crisp PNG screenshot export (both GUI and headless CLI, with `--frame N` for MultiM animations).
+## Exemple
 
-## Requirements
+Voici un enregistrement d'époque (probablement 1990) d'un chat sur un serveur Minitel !
+
+![Enregistrement d'époque d'un chat sur serveur Minitel (env. 1990)](assets/example.webp)
+
+## Fonctionnalités
+
+- **Émulation fidèle du Minitel 2 Vidéotex** :
+  - Écran 40×25 (ligne 0 d'état avec le célèbre indicateur `C` inversé + 24 lignes d'affichage).
+  - Jeux de caractères complets **G0** alphanumérique, **G1** semi-graphique mosaïque joint/disjoint et **G2** accentué/symboles utilisant les matrices bitmap 8×10 exactes de VTEX.
+  - Prise en charge complète du **DRCS** (`G'0` et `G'1`) pour les jeux de caractères redéfinissables téléchargés.
+  - Caractères double largeur, double hauteur et double taille (avec gestion fidèle des cellules compléments sur deux lignes).
+  - Attributs série/latents et délimiteurs (couleur de fond, soulignement/disjointement, masquage), vidéo inverse, clignotement et masquage plein écran (`ESC # SP X` / `ESC # SP _`).
+  - Prise en charge des séquences `REP`, `CAN`, `PRO1`–`PRO3`, `ISO 2022` et `ISO 6429` (`CSI`).
+- **Palettes authentiques** : bascule instantanée (`F1`) entre les **nuances de gris Minitel** (triées par luminance) et les **couleurs VGA** correspondant aux tables DAC 6 bits originales de `VIDEO60`.
+- **Relecture à 1200 bauds** : réaffichage instantané (`Home`) ou au débit authentique de **1200 bauds** (`Ctrl+Home`, appuyer sur une touche termine immédiatement l'affichage).
+- **Inspecteur de caractères Minitel** : inspectez n'importe quelle case au clavier ou à la souris — affiche la position et le codage d'adressage `US` (`L:yy C:xx [XY]`), le jeu et le code hexadécimal (`G0`, `G1`, `G2`, `G'0`, `G'1`, `VIDE`, `COMPLEM.`), un aperçu agrandi de la matrice 8×10 pixels ainsi que tous les attributs Vidéotex.
+- **Clavier Minitel interactif** : tapez directement sur l'écran Minitel (`Échap`, `Ctrl+L` pour effacer, caractères ASCII, etc.).
+- **Animations multi-pages et scripts MultiM** :
+  - Analyse les fichiers de séquences **MultiM v2.26** (tels que les scripts sans extension `^DESSIN` / `^DESSINB` enchaînant les pages `.001`..`.NNN`) ainsi que les scripts de dessin MultiM `.DES` / `.MLM` (`^LOCATE`, `^LIGNE`, `^FF`, `^GRAPH`, `^TEXTE`, `^*`, `^$`, `^REP`, `^AFFICHE`, `^DELAY`, `^PAUSE`, et identifiants numériques de commandes).
+  - Lecture animée automatique avec sélection de vitesse (`300 bauds (¼×)`, `600 bauds (½×)`, `1200 bauds`, `4800 bauds` ou diaporama instantané), barre de progression, Lecture/Pause (`F2`), navigation pas à pas (`Ctrl+Gauche` / `Ctrl+Droite`) et mode boucle.
+- **Enregistrement d'animation dans un seul fichier** : enregistrez le rendu progressif de toute animation MultiM (ou d'une page `.VDT` à n'importe quel débit) dans un seul fichier sans perte **GIF animé (`.gif`)**, **WebP animé (`.webp`)**, **APNG (`.apng`)**, ou vidéo **MP4 / WebM** (si `ffmpeg` est installé) — aussi bien depuis l'interface graphique (`⏺ Enregistrer...` / `Fichier -> Enregistrer l'animation`) qu'en ligne de commande (`--record`, `--speed`).
+- **Ergonomie bureau & ligne de commande** : sélecteur de fichiers/dossiers, glisser-déposer, liste cliquable des pages et export PNG net (en mode graphique ou en ligne de commande, avec `--frame N` pour les séquences MultiM).
+
+## Prérequis
 
 - Python 3.10+
 - [PySide6](https://pypi.org/project/PySide6/) (`>= 6.5`)
-- [Pillow](https://pypi.org/project/Pillow/) (`>= 10.0`, for recording `.gif`, `.webp`, `.apng` animations)
-- Optional: `ffmpeg` on `PATH` for `.mp4` / `.webm` video recording
+- [Pillow](https://pypi.org/project/Pillow/) (`>= 10.0`, pour enregistrer les animations `.gif`, `.webp`, `.apng`)
+- Optionnel : `ffmpeg` dans le `PATH` pour l'export vidéo `.mp4` / `.webm`
 
 ```bash
 pip install -r requirements.txt
 ```
 
-## Usage
+## Utilisation
 
 ```bash
-# Launch the GUI (open files via Fichier -> Ouvrir or drag-and-drop)
+# Lancer l'interface graphique (ouvrir des fichiers via Fichier -> Ouvrir ou glisser-déposer)
 ./vtex.py
 
-# Open a MultiM multi-page animation script or a folder containing .VDT & MultiM files
-./vtex.py path/to/GEN --color
-./vtex.py path/to/vdt_folder/
+# Ouvrir un script d'animation multi-pages MultiM ou un dossier contenant des fichiers .VDT et MultiM
+./vtex.py chemin/vers/GEN --color
+./vtex.py chemin/vers/dossier_vdt/
 
-# Headless PNG export (default scale 2 => 640x500; use --frame N for MultiM sequences)
-./vtex.py path/to/page.vdt --color --export-png page.png --scale 2
-./vtex.py path/to/GEN --frame 7 --color --export-png gen_step7.png
+# Export PNG en ligne de commande (échelle 2 par défaut => 640x500 ; --frame N pour les séquences MultiM)
+./vtex.py chemin/vers/page.vdt --color --export-png page.png --scale 2
+./vtex.py chemin/vers/GEN --frame 7 --color --export-png gen_etape7.png
 
-# Record a MultiM animation or VDT reveal into a single animated file (.gif, .webp, .apng, .mp4, .webm)
-./vtex.py path/to/GEN --color --record gen.gif
-./vtex.py path/to/GEN --color --speed 600 --record gen_slow.gif
-./vtex.py path/to/DOLLAR --color --speed 4800 --record dollar.webp
-./vtex.py path/to/page.vdt --speed 1200 --record page_1200b.gif
+# Enregistrer une animation MultiM ou l'affichage d'une page VDT dans un seul fichier animé (.gif, .webp, .apng, .mp4, .webm)
+./vtex.py chemin/vers/GEN --color --record gen.gif
+./vtex.py chemin/vers/GEN --color --speed 600 --record gen_lent.gif
+./vtex.py chemin/vers/DOLLAR --color --speed 4800 --record dollar.webp
+./vtex.py chemin/vers/page.vdt --speed 1200 --record page_1200b.gif
 ```
 
-## Keyboard Shortcuts
+## Raccourcis clavier
 
-| Key | Action |
+| Touche | Action |
 | --- | --- |
-| `PgDn` | Next page |
-| `PgUp` | Previous page |
-| `Home` | Replay current page immediately |
-| `Ctrl+Home` | Replay current page at 1200 baud (press any key to finish) |
-| `F1` | Toggle Minitel Greyscale / VGA Color palette |
-| `F2` | Play / Pause MultiM animation |
-| `Ctrl+Left` / `Ctrl+Right` | Step backward / forward through MultiM animation frames |
-| `Arrow keys` | Move Minitel cursor (also updates the character inspector) |
-| `F10` / `Alt+X` / `Alt+Q` | Quit |
-| ASCII / `Esc` / `Ctrl+*` | Forwarded directly to the Minitel 2 emulator (e.g. `Esc` `T` `Space`, `Ctrl+L`) |
+| `PgDn` | Page suivante |
+| `PgUp` | Page précédente |
+| `Home` | Revoir la page courante immédiatement |
+| `Ctrl+Home` | Revoir la page courante à 1200 bauds (appuyez sur une touche pour accélérer) |
+| `F1` | Basculer entre la palette Gris Minitel et Couleurs VGA |
+| `F2` | Lecture / Pause de l'animation MultiM |
+| `Ctrl+Gauche` / `Ctrl+Droite` | Étape précédente / suivante d'une animation MultiM |
+| `Flèches` | Déplacer le curseur Minitel (met à jour l'inspecteur de caractères) |
+| `F10` / `Alt+X` / `Alt+Q` | Quitter |
+| ASCII / `Échap` / `Ctrl+*` | Transmis directement à l'émulateur Minitel 2 (ex. `Échap` `T` `Espace`, `Ctrl+L`) |
 
-## Project Structure
+## Architecture du projet
 
-- `vtex.py` — Executable CLI & GUI entry point.
-- `vtex_py/fonts.py` — 8×10 Minitel bitmap font matrices, mosaic generators, double-size scaler, and VGA Color / Minitel Greyscale palettes.
-- `vtex_py/vdtdisp.py` — 40×25 display RAM, complement map, DRCS storage, serial attribute propagation, and character inspection helpers.
-- `vtex_py/emulm2.py` — Minitel 2 Videotex state machine and terminal emulator.
-- `vtex_py/multim.py` — MultiM v2.26 script parser and multi-page animation (`^DESSIN` / `^DESSINB` / `.DES` / `.MLM`) compiler.
-- `vtex_py/recorder.py` — Single-file animation recorder (`.gif`, `.webp`, `.apng`, and optional `ffmpeg` `.mp4`/`.webm`).
-- `vtex_py/screen.py` — PySide6 `MinitelScreenWidget` renderer with blinking, block cursor, click-to-inspect, and PNG export.
-- `vtex_py/inspector.py` — PySide6 `CharInspectorWidget` showing cursor coordinates, 8×10 matrix, and Videotex attributes.
-- `vtex_py/app.py` — PySide6 `VTexMainWindow` application shell and CLI argument handling.
+- `vtex.py` — Point d'entrée exécutable CLI & GUI.
+- `vtex_py/fonts.py` — Matrices bitmap Minitel 8×10, générateurs mosaïques G1, mise à l'échelle double taille et palettes Couleurs VGA / Gris Minitel.
+- `vtex_py/vdtdisp.py` — RAM d'affichage 40×25, carte des compléments, mémoire DRCS, propagation des attributs série et fonctions d'inspection.
+- `vtex_py/emulm2.py` — Automate Vidéotex et émulateur de terminal Minitel 2.
+- `vtex_py/multim.py` — Analyseur de scripts MultiM v2.26 et compilateur d'animations multi-pages (`^DESSIN` / `^DESSINB` / `.DES` / `.MLM`).
+- `vtex_py/recorder.py` — Enregistreur d'animations dans un seul fichier (`.gif`, `.webp`, `.apng`, et `.mp4`/`.webm` via `ffmpeg`).
+- `vtex_py/screen.py` — Widget PySide6 `MinitelScreenWidget` avec clignotement, curseur bloc, clic d'inspection et export PNG.
+- `vtex_py/inspector.py` — Widget PySide6 `CharInspectorWidget` affichant les coordonnées curseur, la matrice 8×10 et les attributs Vidéotex.
+- `vtex_py/app.py` — Fenêtre principale PySide6 `VTexMainWindow` et gestion des arguments CLI.
 
-## Credits & Original Author
+## Crédits & Auteur original
 
-This project is a Python / PySide6 port of **VTEX v1.1b** (including units `VTEX`, `EMULM2`, `VDTDISP`, `VIDEO60`, and `COLORS`), originally designed and authored in Turbo Pascal for MS-DOS by:
+Ce projet est un portage Python / PySide6 de **VTEX v1.1b** (incluant les unités `VTEX`, `EMULM2`, `VDTDISP`, `VIDEO60` et `COLORS`), conçu et écrit à l'origine en Turbo Pascal pour MS-DOS par :
 
 - **Thierry Jaouen** — Copyright © 1995–2003
-- Original website: `http://logicos.free.fr`
+- Site d'origine : `http://logicos.free.fr`
 
-None of the original MS-DOS binaries, Turbo Pascal sources, documentation, or sample `.VDT` pages are included in this repository.
+Aucun exécutable MS-DOS original, code source Turbo Pascal, documentation ou fichier `.VDT` d'origine n'est inclus dans ce dépôt.
 
-## License
+## Licence
 
-In accordance with Thierry Jaouen's original notice (*non-commercial use only, attribution preserved, provided as-is without warranty*), this Python / PySide6 port is distributed under **CC BY-NC-SA 4.0** with the original non-commercial restriction preserved. See [LICENSE](LICENSE) for full details.
+Conformément à la notice originale de Thierry Jaouen (*usage non commercial uniquement, attribution préservée, fourni tel quel sans garantie*), ce portage Python / PySide6 est distribué sous licence **CC BY-NC-SA 4.0** en préservant la restriction non commerciale d'origine. Voir [LICENSE](LICENSE) pour tous les détails.

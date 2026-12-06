@@ -4,6 +4,7 @@
 /IMAGES/
 /PUBLIC/
 /Source/
+/tmp/
 
 # Python artifacts
 __pycache__/
