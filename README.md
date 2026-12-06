@@ -17,8 +17,8 @@ A Linux-ready Python and PySide6 port of **VTEX**, the classic MS-DOS Minitel 2 
 - **Interactive Minitel Keyboard**: Type directly into the Minitel screen (`Esc`, `Ctrl+L` to clear, printable ASCII, etc.).
 - **MultiM Multi-Page Animations & Scripts**:
   - Parses **MultiM v2.26** sequence files (such as extensionless `^DESSIN` / `^DESSINB` scripts referencing `.001`..`.NNN` Videotex page sequences) as well as `.DES` / `.MLM` MultiM drawing scripts (`^LOCATE`, `^LIGNE`, `^FF`, `^GRAPH`, `^TEXTE`, `^*`, `^$`, `^REP`, `^AFFICHE`, `^DELAY`, `^PAUSE`, and numeric command IDs).
-  - Automatic animated playback with speed selection (`1200 bauds`, `4800 bauds`, or instant slideshow), frame slider, Play/Pause (`F2`), frame stepping (`Ctrl+Left` / `Ctrl+Right`), and loop toggle.
-- **Single-File Animation Recording**: Record the progressive rendering of any MultiM animation (or single `.VDT` page at 1200 baud) into a single lossless **Animated GIF (`.gif`)**, **Animated WebP (`.webp`)**, **APNG (`.apng`)**, or **MP4 / WebM** video (when `ffmpeg` is installed) — from both the GUI (`⏺ Enregistrer...` / `Fichier -> Enregistrer l'animation`) and the CLI (`--record`).
+  - Automatic animated playback with speed selection (`300 bauds (¼×)`, `600 bauds (½×)`, `1200 bauds`, `4800 bauds`, or instant slideshow), frame slider, Play/Pause (`F2`), frame stepping (`Ctrl+Left` / `Ctrl+Right`), and loop toggle.
+- **Single-File Animation Recording**: Record the progressive rendering of any MultiM animation (or single `.VDT` page at any baud rate) into a single lossless **Animated GIF (`.gif`)**, **Animated WebP (`.webp`)**, **APNG (`.apng`)**, or **MP4 / WebM** video (when `ffmpeg` is installed) — from both the GUI (`⏺ Enregistrer...` / `Fichier -> Enregistrer l'animation`) and the CLI (`--record`, `--speed`).
 - **Desktop & CLI Ergonomics**: File/folder picker, drag-and-drop, clickable page list, and crisp PNG screenshot export (both GUI and headless CLI, with `--frame N` for MultiM animations).
 
 ## Requirements
@@ -48,6 +48,7 @@ pip install -r requirements.txt
 
 # Record a MultiM animation or VDT reveal into a single animated file (.gif, .webp, .apng, .mp4, .webm)
 ./vtex.py path/to/GEN --color --record gen.gif
+./vtex.py path/to/GEN --color --speed 600 --record gen_slow.gif
 ./vtex.py path/to/DOLLAR --color --speed 4800 --record dollar.webp
 ./vtex.py path/to/page.vdt --speed 1200 --record page_1200b.gif
 ```

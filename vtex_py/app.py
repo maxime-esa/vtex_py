@@ -48,6 +48,16 @@ from .vdtdisp import VDispScreen
 # 1200 baud = 120 bytes/sec (10 bits/byte) -> ~8.33 ms/byte (VTEX.PAS delay(8))
 BAUD_1200_INTERVAL_MS = 8
 
+# Playback speed presets: (speed_key, UI label, timer_interval_ms, bytes_per_tick)
+SPEED_PRESETS: tuple[tuple[str, str, int, int], ...] = (
+    ("300", "300 bauds (¼×)", 33, 1),
+    ("600", "600 bauds (½×)", 17, 1),
+    ("1200", "1200 bauds (Minitel)", 8, 1),
+    ("4800", "4800 bauds (4×)", 8, 4),
+    ("slideshow", "Diaporama (instantané)", 8, 0),
+)
+DEFAULT_SPEED_INDEX = 3  # 4800 bauds (4x)
+
 DARK_STYLESHEET = """
 QMainWindow, QWidget {
     background-color: #161920;
@@ -363,14 +373,9 @@ class VTexMainWindow(QMainWindow):
 
         self.combo_speed = QComboBox()
         self.combo_speed.setFocusPolicy(Qt.NoFocus)
-        self.combo_speed.addItems(
-            [
-                "4800 bauds (4×)",
-                "1200 bauds (Minitel)",
-                "Diaporama (instantané)",
-            ]
-        )
-        self.combo_speed.setCurrentIndex(0)
+        self.combo_speed.addItems([label for _, label, _, _ in SPEED_PRESETS])
+        self.combo_speed.setCurrentIndex(DEFAULT_SPEED_INDEX)
+        self.combo_speed.currentIndexChanged.connect(self._on_speed_changed)
         top_anim.addWidget(QLabel("Vitesse :"))
         top_anim.addWidget(self.combo_speed)
 
@@ -722,15 +727,21 @@ class VTexMainWindow(QMainWindow):
         self._update_anim_controls()
         self.statusBar().showMessage(f"Affiché : {prog.title}")
 
+    def _current_speed_preset(self) -> tuple[str, str, int, int]:
+        idx = self.combo_speed.currentIndex()
+        if 0 <= idx < len(SPEED_PRESETS):
+            return SPEED_PRESETS[idx]
+        return SPEED_PRESETS[DEFAULT_SPEED_INDEX]
+
+    def _on_speed_changed(self, _index: int) -> None:
+        if not self._force_1200_baud:
+            _, _, interval_ms, _ = self._current_speed_preset()
+            self._stream_timer.setInterval(interval_ms)
+
     def _bytes_per_tick(self) -> int:
         if self._force_1200_baud:
             return 1
-        mode = self.combo_speed.currentIndex()
-        if mode == 0:
-            return 4   # 4800 baud (4x Minitel speed)
-        if mode == 1:
-            return 1   # Authentic 1200 baud
-        return 0       # Instantaneous slideshow mode
+        return self._current_speed_preset()[3]
 
     def _start_playback(self, from_frame: int = 0, force_1200: bool = False) -> None:
         prog = self._current_program
@@ -740,6 +751,11 @@ class VTexMainWindow(QMainWindow):
         self._frame_pause_timer.stop()
         self._force_1200_baud = force_1200
         self._waiting_between_frames = False
+
+        if force_1200:
+            self._stream_timer.setInterval(BAUD_1200_INTERVAL_MS)
+        else:
+            self._stream_timer.setInterval(self._current_speed_preset()[2])
 
         # Reconstruct exact accumulated emulator state up to `from_frame - 1`
         self.emul.reset_full()
@@ -1085,8 +1101,7 @@ class VTexMainWindow(QMainWindow):
                     break
 
         if len(prog.frames) > 1:
-            speed_map = {0: "4800", 1: "1200", 2: "slideshow"}
-            speed = speed_map.get(self.combo_speed.currentIndex(), "4800")
+            speed = self._current_speed_preset()[0]
             loop = self.chk_loop.isChecked()
         else:
             speed = "1200"
@@ -1288,9 +1303,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--speed",
-        choices=["1200", "4800", "slideshow"],
         default=None,
-        help="Vitesse pour --record : 1200 (bauds), 4800 (bauds), ou slideshow (défaut: 4800 MultiM / 1200 VDT)",
+        help="Vitesse pour --record : débit en bauds (ex. 300, 600, 1200, 4800) ou 'slideshow' (défaut: 4800 MultiM / 1200 VDT)",
     )
     parser.add_argument(
         "--fps",

@@ -125,12 +125,18 @@ def _capture_frames(
     total_bytes = max(1, program.total_bytes)
     done_bytes = 0
 
-    if opts.speed == "1200":
-        bytes_per_sec = 120.0
-    elif opts.speed == "4800":
-        bytes_per_sec = 480.0
+    if opts.speed == "slideshow":
+        bytes_per_sec = 0.0  # instant per MultiM frame
     else:
-        bytes_per_sec = 0.0  # slideshow (instant per MultiM frame)
+        try:
+            baud = float(opts.speed)
+            if baud <= 0:
+                raise ValueError
+            bytes_per_sec = baud / 10.0  # 10 bits/byte (1 start + 7 data + parity + 1 stop)
+        except ValueError as exc:
+            raise ValueError(
+                f"Vitesse invalide '{opts.speed}' (attendu : un débit en bauds ex. 300, 600, 1200, 4800, ou 'slideshow')"
+            ) from exc
 
     num_prog_frames = len(program.frames)
 
@@ -150,12 +156,13 @@ def _capture_frames(
             step_bytes_float = bytes_per_sec * (tick_ms / 1000.0)
             while pos < n:
                 accum += step_bytes_float
-                take = max(1, int(accum))
-                accum -= take
-                end = min(n, pos + take)
-                emul.emul_bytes(data[pos:end])
-                done_bytes += end - pos
-                pos = end
+                take = int(accum)
+                if take > 0:
+                    accum -= take
+                    end = min(n, pos + take)
+                    emul.emul_bytes(data[pos:end])
+                    done_bytes += end - pos
+                    pos = end
                 push_frame(tick_ms)
                 if progress_cb is not None and not progress_cb(done_bytes, total_bytes):
                     raise InterruptedError("Enregistrement annulé")
