@@ -15,7 +15,10 @@ A Linux-ready Python and PySide6 port of **VTEX**, the classic MS-DOS Minitel 2 
 - **1200-Baud Playback**: Replay pages instantaneously (`Home`) or at authentic **1200 baud** (`Ctrl+Home`, pressing any key completes rendering immediately).
 - **Minitel Character Inspector**: Inspect any cell via arrow keys or mouse click — displays line/column and US addressing codes (`L:yy C:xx [XY]`), character set & hex code (`G0`, `G1`, `G2`, `G'0`, `G'1`, `VIDE`, `COMPLEM.`), enlarged 8×10 pixel bitmap preview, and all Videotex attributes.
 - **Interactive Minitel Keyboard**: Type directly into the Minitel screen (`Esc`, `Ctrl+L` to clear, printable ASCII, etc.).
-- **Desktop & CLI Ergonomics**: File/folder picker, drag-and-drop, clickable page list, and crisp PNG screenshot export (both GUI and headless CLI).
+- **MultiM Multi-Page Animations & Scripts**:
+  - Parses **MultiM v2.26** sequence files (such as extensionless `^DESSIN` / `^DESSINB` scripts referencing `.001`..`.NNN` Videotex page sequences) as well as `.DES` / `.MLM` MultiM drawing scripts (`^LOCATE`, `^LIGNE`, `^FF`, `^GRAPH`, `^TEXTE`, `^*`, `^$`, `^REP`, `^AFFICHE`, `^DELAY`, `^PAUSE`, and numeric command IDs).
+  - Automatic animated playback with speed selection (`1200 bauds`, `4800 bauds`, or instant slideshow), frame slider, Play/Pause (`F2`), frame stepping (`Ctrl+Left` / `Ctrl+Right`), and loop toggle.
+- **Desktop & CLI Ergonomics**: File/folder picker, drag-and-drop, clickable page list, and crisp PNG screenshot export (both GUI and headless CLI, with `--frame N` for MultiM animations).
 
 ## Requirements
 
@@ -32,13 +35,13 @@ pip install -r requirements.txt
 # Launch the GUI (open files via Fichier -> Ouvrir or drag-and-drop)
 ./vtex.py
 
-# Open specific Videotex files, globs, or a directory
-./vtex.py path/to/page.vdt
-./vtex.py path/to/pages/*.vdt --color
+# Open a MultiM multi-page animation script or a folder containing .VDT & MultiM files
+./vtex.py path/to/GEN --color
 ./vtex.py path/to/vdt_folder/
 
-# Headless PNG export (default scale 2 => 640x500)
+# Headless PNG export (default scale 2 => 640x500; use --frame N for MultiM sequences)
 ./vtex.py path/to/page.vdt --color --export-png page.png --scale 2
+./vtex.py path/to/GEN --frame 7 --color --export-png gen_step7.png
 ```
 
 ## Keyboard Shortcuts
@@ -50,6 +53,8 @@ pip install -r requirements.txt
 | `Home` | Replay current page immediately |
 | `Ctrl+Home` | Replay current page at 1200 baud (press any key to finish) |
 | `F1` | Toggle Minitel Greyscale / VGA Color palette |
+| `F2` | Play / Pause MultiM animation |
+| `Ctrl+Left` / `Ctrl+Right` | Step backward / forward through MultiM animation frames |
 | `Arrow keys` | Move Minitel cursor (also updates the character inspector) |
 | `F10` / `Alt+X` / `Alt+Q` | Quit |
 | ASCII / `Esc` / `Ctrl+*` | Forwarded directly to the Minitel 2 emulator (e.g. `Esc` `T` `Space`, `Ctrl+L`) |
@@ -60,6 +65,7 @@ pip install -r requirements.txt
 - `vtex_py/fonts.py` — 8×10 Minitel bitmap font matrices, mosaic generators, double-size scaler, and VGA Color / Minitel Greyscale palettes.
 - `vtex_py/vdtdisp.py` — 40×25 display RAM, complement map, DRCS storage, serial attribute propagation, and character inspection helpers.
 - `vtex_py/emulm2.py` — Minitel 2 Videotex state machine and terminal emulator.
+- `vtex_py/multim.py` — MultiM v2.26 script parser and multi-page animation (`^DESSIN` / `^DESSINB` / `.DES` / `.MLM`) compiler.
 - `vtex_py/screen.py` — PySide6 `MinitelScreenWidget` renderer with blinking, block cursor, click-to-inspect, and PNG export.
 - `vtex_py/inspector.py` — PySide6 `CharInspectorWidget` showing cursor coordinates, 8×10 matrix, and Videotex attributes.
 - `vtex_py/app.py` — PySide6 `VTexMainWindow` application shell and CLI argument handling.

@@ -7,12 +7,14 @@ import glob
 import os
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Optional, Sequence
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QKeyEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
+    QComboBox,
     QFileDialog,
     QGroupBox,
     QHBoxLayout,
@@ -22,6 +24,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -29,6 +32,14 @@ from PySide6.QtWidgets import (
 from . import __version__
 from .emulm2 import EmulM2
 from .inspector import CharInspectorWidget
+from .multim import (
+    RAW_VDT_EXTENSIONS,
+    MultiMFrame,
+    MultiMProgram,
+    is_multim_script,
+    load_vdt_bytes,
+    parse_multim_script,
+)
 from .screen import MinitelScreenWidget
 from .vdtdisp import VDispScreen
 
@@ -59,7 +70,7 @@ QPushButton {
     background-color: #262c38;
     border: 1px solid #3d4659;
     border-radius: 4px;
-    padding: 5px 10px;
+    padding: 5px 8px;
     color: #eceff4;
 }
 QPushButton:hover {
@@ -72,6 +83,23 @@ QPushButton:pressed {
 QPushButton:checked {
     background-color: #3b5575;
     border-color: #88c0d0;
+}
+QPushButton:disabled {
+    color: #5c6578;
+    background-color: #1c2029;
+    border-color: #282e3b;
+}
+QComboBox {
+    background-color: #262c38;
+    border: 1px solid #3d4659;
+    border-radius: 4px;
+    padding: 3px 6px;
+    color: #eceff4;
+}
+QComboBox QAbstractItemView {
+    background-color: #1f2430;
+    border: 1px solid #3d4659;
+    selection-background-color: #3b5575;
 }
 QListWidget {
     background-color: #11141a;
@@ -112,8 +140,23 @@ QStatusBar {
 """
 
 
+def load_program(path: Path) -> MultiMProgram:
+    """Load either a MultiM script/sequence or a single raw Videotex file."""
+    if is_multim_script(path):
+        return parse_multim_script(path)
+    data = load_vdt_bytes(path)
+    return MultiMProgram(
+        path=path.resolve(),
+        title=path.name,
+        frames=[MultiMFrame(label=path.name, data=data, source_path=path.resolve())],
+        loop=False,
+        is_sequence=False,
+        referenced_files=set(),
+    )
+
+
 def collect_paths(args: Sequence[str]) -> list[Path]:
-    """Expand CLI arguments (files, globs, directories) into a deduplicated list of files."""
+    """Expand CLI arguments (files, globs, directories) into a deduplicated list of pages/scripts."""
     seen: set[Path] = set()
     result: list[Path] = []
 
@@ -123,18 +166,44 @@ def collect_paths(args: Sequence[str]) -> list[Path]:
             seen.add(rp)
             result.append(rp)
 
+    def scan_directory(directory: Path) -> None:
+        children = sorted(directory.iterdir(), key=lambda c: c.name.lower())
+        multim_files: list[Path] = []
+        vdt_files: list[Path] = []
+        referenced_frames: set[Path] = set()
+
+        for child in children:
+            if not child.is_file():
+                continue
+            if child.suffix.lower() in RAW_VDT_EXTENSIONS:
+                vdt_files.append(child)
+            elif is_multim_script(child):
+                multim_files.append(child)
+                try:
+                    prog = parse_multim_script(child)
+                    if prog.referenced_files:
+                        referenced_frames.update(prog.referenced_files)
+                except OSError:
+                    pass
+
+        for p in sorted(multim_files + vdt_files, key=lambda c: c.name.lower()):
+            if p.resolve() not in referenced_frames:
+                add_file(p)
+
     for raw in args:
         p = Path(raw)
         if p.is_dir():
-            for child in sorted(p.iterdir(), key=lambda c: c.name.lower()):
-                if child.is_file() and child.suffix.lower() in (".vdt", ".pag", ".vtx"):
-                    add_file(child)
+            scan_directory(p)
         elif p.is_file():
             add_file(p)
         else:
             matches = sorted(glob.glob(raw), key=lambda s: s.lower())
             for m in matches:
-                add_file(Path(m))
+                mp = Path(m)
+                if mp.is_dir():
+                    scan_directory(mp)
+                else:
+                    add_file(mp)
 
     return result
 
@@ -154,7 +223,7 @@ def find_default_images() -> list[Path]:
 
 
 class VTexMainWindow(QMainWindow):
-    """Main window replicating VTEX (MS-DOS) with native Linux PySide6 UX."""
+    """Main window replicating VTEX (MS-DOS) with MultiM animation support."""
 
     def __init__(
         self,
@@ -163,14 +232,20 @@ class VTexMainWindow(QMainWindow):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"VTEX {__version__} — Décodeur Vidéotex Minitel 2")
+        self.setWindowTitle(f"VTEX {__version__} — Décodeur Vidéotex Minitel 2 & MultiM")
         self.setAcceptDrops(True)
 
         self.files: list[Path] = list(files)
+        self._program_meta: dict[Path, tuple[bool, int]] = {}
         self.current_index: int = 0 if self.files else -1
-        self._current_data: bytes = b""
-        self._slow_pos: int = 0
-        self._slow_active: bool = False
+        self._current_program: Optional[MultiMProgram] = None
+
+        # Playback state (shared by single-page 1200-baud replay & MultiM animations)
+        self._playing: bool = False
+        self._play_frame_idx: int = 0
+        self._play_byte_pos: int = 0
+        self._waiting_between_frames: bool = False
+        self._force_1200_baud: bool = False
 
         # Core Minitel 2 screen & emulator
         self.vdisp = VDispScreen(use_drcs=True)
@@ -178,10 +253,15 @@ class VTexMainWindow(QMainWindow):
         self.vdisp.on_ram_change = self._on_ram_change
         self.emul.on_drcs_update = self._on_drcs_update
 
-        # 1200-baud playback timer
-        self._slow_timer = QTimer(self)
-        self._slow_timer.setInterval(BAUD_1200_INTERVAL_MS)
-        self._slow_timer.timeout.connect(self._on_slow_tick)
+        # Byte streaming timer (1200 baud = 1 byte / 8ms; 4800 baud = 4 bytes / 8ms)
+        self._stream_timer = QTimer(self)
+        self._stream_timer.setInterval(BAUD_1200_INTERVAL_MS)
+        self._stream_timer.timeout.connect(self._on_stream_tick)
+
+        # Inter-frame pause timer for MultiM multi-page animations
+        self._frame_pause_timer = QTimer(self)
+        self._frame_pause_timer.setSingleShot(True)
+        self._frame_pause_timer.timeout.connect(self._on_frame_pause_done)
 
         self._build_ui()
         self._build_menus()
@@ -190,7 +270,6 @@ class VTexMainWindow(QMainWindow):
             self.screen_widget.set_grey_mode(False)
             self._sync_palette_button()
 
-        # Intercept keyboard events globally within the window so VTEX keys work reliably
         self.installEventFilter(self)
         self.screen_widget.installEventFilter(self)
 
@@ -200,7 +279,7 @@ class VTexMainWindow(QMainWindow):
         else:
             self._show_welcome_screen()
 
-        self.resize(1120, 620)
+        self.resize(1160, 660)
         self.screen_widget.setFocus()
 
     def _build_ui(self) -> None:
@@ -210,7 +289,7 @@ class VTexMainWindow(QMainWindow):
         root.setContentsMargins(10, 10, 10, 8)
         root.setSpacing(10)
 
-        # --- Left panel: Character inspector + VTEX branding ---
+        # --- Left panel: Character inspector + display controls + branding ---
         left_col = QVBoxLayout()
         left_col.setSpacing(8)
 
@@ -218,7 +297,6 @@ class VTexMainWindow(QMainWindow):
         self.inspector.setFixedWidth(230)
         left_col.addWidget(self.inspector)
 
-        # Controls box
         ctrl_box = QGroupBox("Affichage")
         ctrl_box.setFixedWidth(230)
         ctrl_layout = QVBoxLayout(ctrl_box)
@@ -245,8 +323,13 @@ class VTexMainWindow(QMainWindow):
 
         left_col.addWidget(ctrl_box)
 
-        # Branding footer matching VTEX.PAS
-        brand = QLabel("<b>V T E X</b><br><span style='color:#8892a6;font-size:11px'>(C) 1995 Thierry JAOUEN<br>Port Python / PySide6</span>")
+        brand = QLabel(
+            "<b>V T E X</b><br>"
+            "<span style='color:#8892a6;font-size:11px'>"
+            "(C) 1995 Thierry JAOUEN<br>"
+            "Port Python / PySide6 + MultiM"
+            "</span>"
+        )
         brand.setAlignment(Qt.AlignCenter)
         brand.setStyleSheet(
             "border: 1px solid #323949; border-radius: 6px; padding: 8px; background: #11141a;"
@@ -257,22 +340,98 @@ class VTexMainWindow(QMainWindow):
 
         root.addLayout(left_col)
 
-        # --- Center: Minitel 40x25 screen ---
+        # --- Center: Minitel 40x25 screen + MultiM animation bar ---
+        center_col = QVBoxLayout()
+        center_col.setSpacing(8)
+
         self.screen_widget = MinitelScreenWidget(self.emul)
         self.screen_widget.cellClicked.connect(self._on_cell_clicked)
-        root.addWidget(self.screen_widget, stretch=1)
+        center_col.addWidget(self.screen_widget, stretch=1)
+
+        # MultiM Animation transport bar (visible when a multi-frame MultiM sequence is loaded)
+        self.anim_box = QGroupBox("Animation MultiM (^DESSIN)")
+        anim_layout = QVBoxLayout(self.anim_box)
+        anim_layout.setSpacing(6)
+
+        top_anim = QHBoxLayout()
+        self.lbl_frame = QLabel("Étape 01/01")
+        self.lbl_frame.setStyleSheet("font-family: monospace; font-weight: bold; color: #a3be8c;")
+        top_anim.addWidget(self.lbl_frame)
+        top_anim.addStretch()
+
+        self.combo_speed = QComboBox()
+        self.combo_speed.setFocusPolicy(Qt.NoFocus)
+        self.combo_speed.addItems(
+            [
+                "4800 bauds (4×)",
+                "1200 bauds (Minitel)",
+                "Diaporama (instantané)",
+            ]
+        )
+        self.combo_speed.setCurrentIndex(0)
+        top_anim.addWidget(QLabel("Vitesse :"))
+        top_anim.addWidget(self.combo_speed)
+
+        self.chk_loop = QCheckBox("Boucle")
+        self.chk_loop.setFocusPolicy(Qt.NoFocus)
+        top_anim.addWidget(self.chk_loop)
+        anim_layout.addLayout(top_anim)
+
+        slider_row = QHBoxLayout()
+        self.btn_frame_first = QPushButton("⏮")
+        self.btn_frame_first.setToolTip("Première étape")
+        self.btn_frame_first.setFixedWidth(34)
+        self.btn_frame_first.setFocusPolicy(Qt.NoFocus)
+        self.btn_frame_first.clicked.connect(lambda: self.seek_frame(0))
+        slider_row.addWidget(self.btn_frame_first)
+
+        self.btn_frame_prev = QPushButton("◀")
+        self.btn_frame_prev.setToolTip("Étape précédente (Ctrl+Gauche)")
+        self.btn_frame_prev.setFixedWidth(34)
+        self.btn_frame_prev.setFocusPolicy(Qt.NoFocus)
+        self.btn_frame_prev.clicked.connect(self.prev_frame)
+        slider_row.addWidget(self.btn_frame_prev)
+
+        self.btn_play_pause = QPushButton("▶ Lecture")
+        self.btn_play_pause.setToolTip("Lecture / Pause de l'animation (F2)")
+        self.btn_play_pause.setFixedWidth(88)
+        self.btn_play_pause.setFocusPolicy(Qt.NoFocus)
+        self.btn_play_pause.clicked.connect(self.toggle_animation_playback)
+        slider_row.addWidget(self.btn_play_pause)
+
+        self.btn_frame_next = QPushButton("▶")
+        self.btn_frame_next.setToolTip("Étape suivante (Ctrl+Droite)")
+        self.btn_frame_next.setFixedWidth(34)
+        self.btn_frame_next.setFocusPolicy(Qt.NoFocus)
+        self.btn_frame_next.clicked.connect(self.next_frame)
+        slider_row.addWidget(self.btn_frame_next)
+
+        self.frame_slider = QSlider(Qt.Horizontal)
+        self.frame_slider.setFocusPolicy(Qt.NoFocus)
+        self.frame_slider.setMinimum(0)
+        self.frame_slider.setMaximum(0)
+        self.frame_slider.sliderMoved.connect(self.seek_frame)
+        slider_row.addWidget(self.frame_slider, stretch=1)
+
+        anim_layout.addLayout(slider_row)
+        self.anim_box.setVisible(False)
+        center_col.addWidget(self.anim_box)
+
+        root.addLayout(center_col, stretch=1)
 
         # --- Right panel: File info + Page list + Navigation + Shortcuts ---
         right_col = QVBoxLayout()
         right_col.setSpacing(8)
 
         info_box = QGroupBox("Page Vidéotex")
-        info_box.setFixedWidth(240)
+        info_box.setFixedWidth(250)
         info_layout = QVBoxLayout(info_box)
         info_layout.setSpacing(4)
 
         self.lbl_filename = QLabel("(aucun fichier)")
-        self.lbl_filename.setStyleSheet("font-family: monospace; font-weight: bold; font-size: 13px; color: #eceff4;")
+        self.lbl_filename.setStyleSheet(
+            "font-family: monospace; font-weight: bold; font-size: 13px; color: #eceff4;"
+        )
         self.lbl_filename.setWordWrap(True)
         info_layout.addWidget(self.lbl_filename)
 
@@ -288,7 +447,6 @@ class VTexMainWindow(QMainWindow):
         )
         info_layout.addWidget(self.lbl_counter)
 
-        # Nav buttons
         nav_row = QHBoxLayout()
         self.btn_prev = QPushButton("◀ Préc.")
         self.btn_prev.setToolTip("Page précédente (PgUp)")
@@ -305,7 +463,7 @@ class VTexMainWindow(QMainWindow):
 
         replay_row = QHBoxLayout()
         self.btn_replay = QPushButton("Revoir")
-        self.btn_replay.setToolTip("Revoir la page (Home)")
+        self.btn_replay.setToolTip("Revoir la page / l'animation (Home)")
         self.btn_replay.setFocusPolicy(Qt.NoFocus)
         self.btn_replay.clicked.connect(lambda: self.replay_page(slow=False))
         replay_row.addWidget(self.btn_replay)
@@ -319,9 +477,8 @@ class VTexMainWindow(QMainWindow):
 
         right_col.addWidget(info_box)
 
-        # Page list
-        list_box = QGroupBox("Pages chargées")
-        list_box.setFixedWidth(240)
+        list_box = QGroupBox("Pages && Animations")
+        list_box.setFixedWidth(250)
         list_layout = QVBoxLayout(list_box)
         list_layout.setSpacing(6)
 
@@ -336,7 +493,12 @@ class VTexMainWindow(QMainWindow):
         btn_open.clicked.connect(self.open_files_dialog)
         file_btn_row.addWidget(btn_open)
 
-        btn_png = QPushButton("PNG...")
+        btn_dir = QPushButton("Dossier...")
+        btn_dir.setFocusPolicy(Qt.NoFocus)
+        btn_dir.clicked.connect(self.open_folder_dialog)
+        file_btn_row.addWidget(btn_dir)
+
+        btn_png = QPushButton("PNG")
         btn_png.setToolTip("Exporter l'écran en image PNG")
         btn_png.setFocusPolicy(Qt.NoFocus)
         btn_png.clicked.connect(self.export_png_dialog)
@@ -345,18 +507,17 @@ class VTexMainWindow(QMainWindow):
 
         right_col.addWidget(list_box, stretch=1)
 
-        # Shortcut help card matching VTEX.PAS
         help_box = QGroupBox("Raccourcis VTEX")
-        help_box.setFixedWidth(240)
+        help_box.setFixedWidth(250)
         help_layout = QVBoxLayout(help_box)
         help_lbl = QLabel(
             "<pre style='margin:0; font-size:11px; color:#d8dee9;'>"
-            "[PgDn]        Page suivante\n"
-            "[PgUp]        Page précédente\n"
-            "[Home]        Revoir la page\n"
+            "[PgDn / PgUp] Page suiv./préc.\n"
+            "[Home]        Revoir\n"
             "[Ctrl+Home]   Revoir 1200 bds\n"
             "[F1]          Couleurs / Gris\n"
-            "[Flèches]     Déplacer curseur\n"
+            "[F2]          Lecture / Pause\n"
+            "[Ctrl+◀ / ▶]  Étape MultiM\n"
             "[F10 / Alt+X] Quitter"
             "</pre>"
         )
@@ -373,7 +534,7 @@ class VTexMainWindow(QMainWindow):
         menu_bar = self.menuBar()
 
         file_menu = menu_bar.addMenu("&Fichier")
-        act_open = QAction("&Ouvrir des fichiers VDT...", self)
+        act_open = QAction("&Ouvrir des fichiers VDT / MultiM...", self)
         act_open.triggered.connect(self.open_files_dialog)
         file_menu.addAction(act_open)
 
@@ -414,7 +575,11 @@ class VTexMainWindow(QMainWindow):
 
         page_menu.addSeparator()
 
-        act_replay = QAction("&Revoir instantanément (Home)", self)
+        act_play = QAction("Lecture / Pause &animation (F2)", self)
+        act_play.triggered.connect(self.toggle_animation_playback)
+        page_menu.addAction(act_play)
+
+        act_replay = QAction("&Revoir (Home)", self)
         act_replay.triggered.connect(lambda: self.replay_page(slow=False))
         page_menu.addAction(act_replay)
 
@@ -422,7 +587,7 @@ class VTexMainWindow(QMainWindow):
         act_slow.triggered.connect(lambda: self.replay_page(slow=True))
         page_menu.addAction(act_slow)
 
-    # --- Emulator callbacks & screen refresh ---
+    # --- Emulator callbacks & UI refresh ---
 
     def _on_ram_change(self, x: int, y: int, lg: int, ht: int) -> None:
         self.screen_widget.mark_dirty()
@@ -435,10 +600,23 @@ class VTexMainWindow(QMainWindow):
 
     def _refresh_file_list(self) -> None:
         self.page_list.clear()
+        self._program_meta.clear()
         for path in self.files:
-            item = QListWidgetItem(path.name)
+            label = path.name
+            if is_multim_script(path):
+                try:
+                    prog = parse_multim_script(path)
+                    self._program_meta[path] = (prog.is_sequence, len(prog.frames))
+                    if prog.is_sequence and len(prog.frames) > 1:
+                        label = f"▶ {path.name} ({len(prog.frames)} p.)"
+                    else:
+                        label = f"◇ {path.name}"
+                except OSError:
+                    pass
+            item = QListWidgetItem(label)
             item.setToolTip(str(path))
             self.page_list.addItem(item)
+
         has_files = bool(self.files)
         self.btn_prev.setEnabled(has_files)
         self.btn_next.setEnabled(has_files)
@@ -446,13 +624,18 @@ class VTexMainWindow(QMainWindow):
         self.btn_slow.setEnabled(has_files)
 
     def _update_file_info(self) -> None:
-        if 0 <= self.current_index < len(self.files):
-            path = self.files[self.current_index]
-            length = len(self._current_data)
+        prog = self._current_program
+        if prog is not None and 0 <= self.current_index < len(self.files):
+            length = prog.total_bytes
             tenths = length // 12
-            self.lbl_filename.setText(path.name)
-            self.lbl_filename.setToolTip(str(path))
-            self.lbl_filesize.setText(f"{length} octets ({tenths // 10}.{tenths % 10} s)")
+            if prog.is_sequence and len(prog.frames) > 1:
+                self.lbl_filename.setText(f"▶ {prog.title} ({len(prog.frames)} pages)")
+            else:
+                self.lbl_filename.setText(prog.title)
+            self.lbl_filename.setToolTip(str(prog.path))
+            self.lbl_filesize.setText(
+                f"{length} octets ({tenths // 10}.{tenths % 10} s)"
+            )
             self.lbl_counter.setText(
                 f"{self.current_index + 1:04d}/{len(self.files):04d}"
             )
@@ -462,92 +645,294 @@ class VTexMainWindow(QMainWindow):
             self.lbl_filesize.setText("0 octets (0.0 s)")
             self.lbl_counter.setText("0000/0000")
 
+    def _update_anim_controls(self) -> None:
+        prog = self._current_program
+        is_seq = prog is not None and len(prog.frames) > 1
+        self.anim_box.setVisible(is_seq)
+        if not is_seq or prog is None:
+            return
+
+        total = len(prog.frames)
+        idx = max(0, min(total - 1, self._play_frame_idx))
+        frame = prog.frames[idx]
+        self.lbl_frame.setText(f"Étape {idx + 1:02d}/{total:02d} — {frame.label}")
+        self.frame_slider.blockSignals(True)
+        self.frame_slider.setMaximum(total - 1)
+        self.frame_slider.setValue(idx)
+        self.frame_slider.blockSignals(False)
+        self.btn_play_pause.setText("⏸ Pause" if self._playing else "▶ Lecture")
+
     def _show_welcome_screen(self) -> None:
-        self._stop_slow_playback()
+        self._stop_playback()
+        self._current_program = None
         self.emul.reset_full()
-        # Display a clean Videotex welcome banner
         msg = (
             b"\x1fDC\x1bG\x1bO  VTEX Minitel 2"
-            b"\x1fGC\x1bF\x1bL  Glissez des fichiers .VDT ici"
+            b"\x1fGC\x1bF\x1bL  Glissez des fichiers .VDT / MultiM"
             b"\x1fIC\x1bF  ou utilisez Fichier -> Ouvrir."
-            b"\x1fLC\x1bC  Tapez au clavier pour tester"
-            b"\x1fMC\x1bC  l'emulation Minitel 2 en direct !"
+            b"\x1fLC\x1bC  Supporte ^DESSIN (animations),"
+            b"\x1fMC\x1bC  .DES, DRCS et clavier Minitel !"
             b"\x1fPA"
         )
         self.emul.emul_bytes(msg)
         self._update_file_info()
+        self._update_anim_controls()
         self.screen_widget.mark_dirty()
         self._refresh_inspector()
 
-    # --- Page loading & 1200-baud playback ---
+    # --- Playback & MultiM Animation Engine ---
 
-    def _stop_slow_playback(self) -> None:
-        if self._slow_active:
-            self._slow_timer.stop()
-            self._slow_active = False
+    def _stop_playback(self) -> None:
+        self._stream_timer.stop()
+        self._frame_pause_timer.stop()
+        self._playing = False
+        self._waiting_between_frames = False
+        self._force_1200_baud = False
+        self._update_anim_controls()
 
-    def _finish_slow_playback_immediately(self) -> None:
-        if not self._slow_active:
+    def _finish_single_page_slow_immediately(self) -> None:
+        prog = self._current_program
+        if not self._playing or prog is None:
             return
-        self._slow_timer.stop()
-        self._slow_active = False
-        if self._slow_pos < len(self._current_data):
-            self.emul.emul_bytes(self._current_data[self._slow_pos :])
-            self._slow_pos = len(self._current_data)
+        self._stream_timer.stop()
+        self._frame_pause_timer.stop()
+        self._playing = False
+        self._waiting_between_frames = False
+        self._force_1200_baud = False
+
+        if prog.frames:
+            fr = prog.frames[self._play_frame_idx]
+            if self._play_byte_pos < len(fr.data):
+                self.emul.emul_bytes(fr.data[self._play_byte_pos :])
+                self._play_byte_pos = len(fr.data)
         self.screen_widget.mark_dirty()
         self._refresh_inspector()
-        self.statusBar().showMessage(
-            f"Affiché : {self.files[self.current_index].name}"
-        )
+        self._update_anim_controls()
+        self.statusBar().showMessage(f"Affiché : {prog.title}")
 
-    def _on_slow_tick(self) -> None:
-        if not self._slow_active:
+    def _bytes_per_tick(self) -> int:
+        if self._force_1200_baud:
+            return 1
+        mode = self.combo_speed.currentIndex()
+        if mode == 0:
+            return 4   # 4800 baud (4x Minitel speed)
+        if mode == 1:
+            return 1   # Authentic 1200 baud
+        return 0       # Instantaneous slideshow mode
+
+    def _start_playback(self, from_frame: int = 0, force_1200: bool = False) -> None:
+        prog = self._current_program
+        if prog is None or not prog.frames:
             return
-        if self._slow_pos < len(self._current_data):
-            self.emul.emul(self._current_data[self._slow_pos])
-            self._slow_pos += 1
-            self.screen_widget.mark_dirty()
-            self._refresh_inspector()
-            pct = int(100 * self._slow_pos / max(1, len(self._current_data)))
+        self._stream_timer.stop()
+        self._frame_pause_timer.stop()
+        self._force_1200_baud = force_1200
+        self._waiting_between_frames = False
+
+        # Reconstruct exact accumulated emulator state up to `from_frame - 1`
+        self.emul.reset_full()
+        for i in range(from_frame):
+            self.emul.emul_bytes(prog.frames[i].data)
+
+        self._play_frame_idx = from_frame
+        self._play_byte_pos = 0
+        self._playing = True
+        self._update_anim_controls()
+        self._stream_timer.start()
+
+    def _advance_to_next_frame_or_finish(self) -> None:
+        prog = self._current_program
+        if prog is None or not self._playing:
+            return
+        cur_frame = prog.frames[self._play_frame_idx]
+        next_idx = self._play_frame_idx + 1
+
+        if next_idx >= len(prog.frames):
+            if self.chk_loop.isChecked() and len(prog.frames) > 1:
+                self._waiting_between_frames = True
+                self._stream_timer.stop()
+                self._frame_pause_timer.start(1500)
+                self.statusBar().showMessage(
+                    f"Fin de {prog.title} — redémarrage en boucle..."
+                )
+            else:
+                self._stop_playback()
+                self.statusBar().showMessage(
+                    f"Terminé : {prog.title} ({len(prog.frames)} étape(s))"
+                )
+            return
+
+        next_frame = prog.frames[next_idx]
+        # Compute inter-frame pause:
+        # - Explicit ^DELAY takes priority
+        # - If next frame clears the screen (0x0C), pause long enough to read current screen
+        # - Otherwise (incremental overlay or empty frame), short fluid transition
+        if cur_frame.delay_ms > 0:
+            delay_ms = cur_frame.delay_ms
+        elif not cur_frame.data:
+            delay_ms = 60
+        elif next_frame.clears_screen:
+            delay_ms = 1400 if self._bytes_per_tick() == 0 else 1100
+        else:
+            delay_ms = 450 if self._bytes_per_tick() == 0 else 180
+
+        self._waiting_between_frames = True
+        self._stream_timer.stop()
+        self._frame_pause_timer.start(delay_ms)
+
+    def _on_frame_pause_done(self) -> None:
+        prog = self._current_program
+        if not self._playing or prog is None:
+            return
+        self._waiting_between_frames = False
+        next_idx = self._play_frame_idx + 1
+        if next_idx >= len(prog.frames):
+            if self.chk_loop.isChecked():
+                self._start_playback(from_frame=0, force_1200=self._force_1200_baud)
+            else:
+                self._stop_playback()
+            return
+
+        self._play_frame_idx = next_idx
+        self._play_byte_pos = 0
+        self._update_anim_controls()
+        self._stream_timer.start()
+
+    def _on_stream_tick(self) -> None:
+        prog = self._current_program
+        if not self._playing or prog is None or not prog.frames:
+            self._stop_playback()
+            return
+
+        fr = prog.frames[self._play_frame_idx]
+        data = fr.data
+        bpt = self._bytes_per_tick()
+
+        if bpt == 0:
+            # Slideshow instant frame rendering
+            if self._play_byte_pos < len(data):
+                self.emul.emul_bytes(data[self._play_byte_pos :])
+                self._play_byte_pos = len(data)
+        else:
+            end = min(len(data), self._play_byte_pos + bpt)
+            if end > self._play_byte_pos:
+                self.emul.emul_bytes(data[self._play_byte_pos : end])
+                self._play_byte_pos = end
+
+        self.screen_widget.mark_dirty()
+        self._refresh_inspector()
+
+        if len(prog.frames) > 1:
             self.statusBar().showMessage(
-                f"Lecture 1200 bauds : {self._slow_pos}/{len(self._current_data)} octets ({pct}%) — Appuyez sur une touche pour accélérer"
+                f"Animation {prog.title} : étape {self._play_frame_idx + 1}/{len(prog.frames)} "
+                f"({fr.label}) — {self._play_byte_pos}/{len(data)} octets"
             )
         else:
-            self._slow_timer.stop()
-            self._slow_active = False
+            pct = int(100 * self._play_byte_pos / max(1, len(data)))
             self.statusBar().showMessage(
-                f"Affiché : {self.files[self.current_index].name}"
+                f"Lecture 1200 bauds : {self._play_byte_pos}/{len(data)} octets ({pct}%) — Appuyez sur une touche pour accélérer"
             )
+
+        if self._play_byte_pos >= len(data):
+            self._advance_to_next_frame_or_finish()
+
+    def seek_frame(self, frame_idx: int) -> None:
+        """Jump directly to frame `frame_idx` (replaying 0..frame_idx instantaneously)."""
+        prog = self._current_program
+        if prog is None or not prog.frames:
+            return
+        self._stop_playback()
+        idx = max(0, min(len(prog.frames) - 1, frame_idx))
+        self.emul.reset_full()
+        for i in range(idx + 1):
+            self.emul.emul_bytes(prog.frames[i].data)
+        self._play_frame_idx = idx
+        self._play_byte_pos = len(prog.frames[idx].data)
+        self.screen_widget.mark_dirty()
+        self._refresh_inspector()
+        self._update_anim_controls()
+        self.statusBar().showMessage(
+            f"{prog.title} — Étape {idx + 1}/{len(prog.frames)} ({prog.frames[idx].label})"
+        )
+
+    def next_frame(self) -> None:
+        prog = self._current_program
+        if prog is None or len(prog.frames) <= 1:
+            return
+        nxt = (self._play_frame_idx + 1) % len(prog.frames)
+        self.seek_frame(nxt)
+
+    def prev_frame(self) -> None:
+        prog = self._current_program
+        if prog is None or len(prog.frames) <= 1:
+            return
+        prv = (self._play_frame_idx - 1) % len(prog.frames)
+        self.seek_frame(prv)
+
+    def toggle_animation_playback(self) -> None:
+        prog = self._current_program
+        if prog is None or len(prog.frames) <= 1:
+            return
+        if self._playing:
+            self._stop_playback()
+            self.statusBar().showMessage(
+                f"Pause : {prog.title} — Étape {self._play_frame_idx + 1}/{len(prog.frames)}"
+            )
+        else:
+            # Resume from next frame if current frame finished, or restart from 0 if at end
+            if self._play_frame_idx >= len(prog.frames) - 1 and self._play_byte_pos >= len(
+                prog.frames[-1].data
+            ):
+                self._start_playback(from_frame=0, force_1200=False)
+            elif self._play_byte_pos >= len(prog.frames[self._play_frame_idx].data):
+                self._start_playback(
+                    from_frame=self._play_frame_idx + 1, force_1200=False
+                )
+            else:
+                self._playing = True
+                self._update_anim_controls()
+                self._stream_timer.start()
+
+    # --- Page Loading ---
 
     def load_page(self, index: int, slow: bool = False) -> None:
         if not self.files:
             return
-        self._stop_slow_playback()
+        self._stop_playback()
         self.current_index = index % len(self.files)
         path = self.files[self.current_index]
 
         self.emul.reset_full()
         try:
-            self._current_data = path.read_bytes()
+            prog = load_program(path)
         except OSError as exc:
-            self._current_data = b""
+            self._current_program = None
             self.emul.emul_bytes(b"\x1fDE!!! Je trouve plus la page !!!")
             self.statusBar().showMessage(f"Erreur lecture {path}: {exc}")
             self._update_file_info()
+            self._update_anim_controls()
             self.screen_widget.mark_dirty()
             self._refresh_inspector()
             return
 
+        self._current_program = prog
+        self._play_frame_idx = 0
+        self._play_byte_pos = 0
+        self.chk_loop.setChecked(prog.loop)
         self._update_file_info()
+        self._update_anim_controls()
 
-        if slow and self._current_data:
-            self._slow_pos = 0
-            self._slow_active = True
-            self._slow_timer.start()
-            self.statusBar().showMessage(f"Lecture 1200 bauds : {path.name}...")
+        if prog.is_sequence and len(prog.frames) > 1:
+            # MultiM multi-page animation: start playing automatically!
+            self._start_playback(from_frame=0, force_1200=slow)
+        elif slow and prog.frames and prog.frames[0].data:
+            self._start_playback(from_frame=0, force_1200=True)
         else:
-            self.emul.emul_bytes(self._current_data)
-            self.statusBar().showMessage(f"Affiché : {path.name}")
+            for fr in prog.frames:
+                self.emul.emul_bytes(fr.data)
+            if prog.frames:
+                self._play_byte_pos = len(prog.frames[-1].data)
+            self.statusBar().showMessage(f"Affiché : {prog.title}")
 
         self.screen_widget.mark_dirty()
         self._refresh_inspector()
@@ -564,7 +949,7 @@ class VTexMainWindow(QMainWindow):
         if self.files and self.current_index >= 0:
             self.load_page(self.current_index, slow=slow)
 
-    # --- UI interactions ---
+    # --- UI Interactions ---
 
     def _sync_palette_button(self) -> None:
         if self.screen_widget.grey_mode:
@@ -604,9 +989,9 @@ class VTexMainWindow(QMainWindow):
         start_dir = str(self.files[0].parent) if self.files else os.getcwd()
         paths, _ = QFileDialog.getOpenFileNames(
             self,
-            "Ouvrir des fichiers Vidéotex",
+            "Ouvrir des fichiers Vidéotex ou scripts MultiM",
             start_dir,
-            "Pages Vidéotex (*.vdt *.VDT *.pag *.PAG *.vtx *.VTX);;Tous les fichiers (*)",
+            "Tous les fichiers (*);;Pages Vidéotex & MultiM (*.vdt *.VDT *.pag *.PAG *.vtx *.VTX *.des *.DES *.mlm *.MLM)",
         )
         if paths:
             self.files = [Path(p).resolve() for p in paths]
@@ -616,7 +1001,7 @@ class VTexMainWindow(QMainWindow):
     def open_folder_dialog(self) -> None:
         start_dir = str(self.files[0].parent) if self.files else os.getcwd()
         folder = QFileDialog.getExistingDirectory(
-            self, "Ouvrir un dossier de pages Vidéotex", start_dir
+            self, "Ouvrir un dossier de pages Vidéotex / MultiM", start_dir
         )
         if folder:
             found = collect_paths([folder])
@@ -624,7 +1009,7 @@ class VTexMainWindow(QMainWindow):
                 QMessageBox.information(
                     self,
                     "Aucun fichier Vidéotex",
-                    f"Aucun fichier .VDT / .PAG trouvé dans :\n{folder}",
+                    f"Aucun fichier .VDT / MultiM trouvé dans :\n{folder}",
                 )
                 return
             self.files = found
@@ -652,7 +1037,7 @@ class VTexMainWindow(QMainWindow):
                     self, "Erreur", f"Impossible d'enregistrer {out_path}"
                 )
 
-    # --- Drag & drop ---
+    # --- Drag & Drop ---
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
@@ -667,7 +1052,7 @@ class VTexMainWindow(QMainWindow):
             self._refresh_file_list()
             self.load_page(0, slow=False)
 
-    # --- Keyboard handling (faithful to VTEX.PAS) ---
+    # --- Keyboard handling (faithful to VTEX.PAS + MultiM controls) ---
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.KeyPress and isinstance(event, QKeyEvent):
@@ -679,14 +1064,8 @@ class VTexMainWindow(QMainWindow):
         key = event.key()
         mods = event.modifiers()
 
-        # Ignore lone modifier presses
         if key in (Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_Meta):
             return False
-
-        # Any key during 1200-baud playback finishes it immediately (VTEX.PAS line 446)
-        if self._slow_active:
-            self._finish_slow_playback_immediately()
-            return True
 
         # Quit: F10, Alt+X, Alt+Q
         if key == Qt.Key_F10 or (
@@ -698,6 +1077,11 @@ class VTexMainWindow(QMainWindow):
         # Palette toggle: F1
         if key == Qt.Key_F1:
             self.toggle_palette()
+            return True
+
+        # MultiM animation play/pause: F2
+        if key == Qt.Key_F2:
+            self.toggle_animation_playback()
             return True
 
         # Page navigation: PgDn / PgUp
@@ -713,6 +1097,21 @@ class VTexMainWindow(QMainWindow):
             self.replay_page(slow=bool(mods & Qt.ControlModifier))
             return True
 
+        # MultiM frame stepping: Ctrl+Left / Ctrl+Right
+        if (mods & Qt.ControlModifier) and key == Qt.Key_Right:
+            self.next_frame()
+            return True
+        if (mods & Qt.ControlModifier) and key == Qt.Key_Left:
+            self.prev_frame()
+            return True
+
+        # During single-page 1200-baud replay, any other key finishes immediately (VTEX.PAS)
+        if self._playing and (
+            self._current_program is None or len(self._current_program.frames) <= 1
+        ):
+            self._finish_single_page_slow_immediately()
+            return True
+
         # Cursor movement arrows -> Minitel control codes
         arrow_map = {
             Qt.Key_Up: 11,
@@ -726,7 +1125,6 @@ class VTexMainWindow(QMainWindow):
             self._refresh_inspector()
             return True
 
-        # Don't swallow Alt-menu accelerators
         if mods & Qt.AltModifier:
             return False
 
@@ -761,12 +1159,12 @@ class VTexMainWindow(QMainWindow):
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="vtex",
-        description="VTEX — Décodeur et afficheur de pages Vidéotex Minitel 2 (PySide6)",
+        description="VTEX — Décodeur et afficheur de pages Vidéotex Minitel 2 & animations MultiM (PySide6)",
     )
     parser.add_argument(
         "files",
         nargs="*",
-        help="Fichiers Vidéotex (.VDT, .PAG, ...) ou dossiers à afficher",
+        help="Fichiers Vidéotex (.VDT, .PAG), scripts MultiM (^DESSIN, .DES, .MLM) ou dossiers",
     )
     parser.add_argument(
         "--color",
@@ -776,7 +1174,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--export-png",
         metavar="OUTPUT.PNG",
-        help="Exporter la première page en PNG sans ouvrir de fenêtre interactive",
+        help="Exporter la première page/animation en PNG sans ouvrir de fenêtre",
+    )
+    parser.add_argument(
+        "--frame",
+        type=int,
+        default=None,
+        help="Pour une animation MultiM avec --export-png, rendre jusqu'à l'étape N (1..total)",
     )
     parser.add_argument(
         "--scale",
@@ -796,7 +1200,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         vdisp = VDispScreen(use_drcs=True)
         emul = EmulM2(vdisp)
         emul.reset_full()
-        emul.emul_bytes(files[0].read_bytes())
+        prog = load_program(files[0])
+        limit = (
+            max(1, min(len(prog.frames), parsed.frame))
+            if parsed.frame is not None
+            else len(prog.frames)
+        )
+        for fr in prog.frames[:limit]:
+            emul.emul_bytes(fr.data)
         screen = MinitelScreenWidget(emul)
         screen.set_grey_mode(not parsed.color)
         img = screen.render_qimage(include_cursor=False, scale=max(1, parsed.scale))
