@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QSlider,
     QVBoxLayout,
@@ -40,6 +41,7 @@ from .multim import (
     load_vdt_bytes,
     parse_multim_script,
 )
+from .recorder import RecordOptions, ffmpeg_available, record_program
 from .screen import MinitelScreenWidget
 from .vdtdisp import VDispScreen
 
@@ -375,6 +377,12 @@ class VTexMainWindow(QMainWindow):
         self.chk_loop = QCheckBox("Boucle")
         self.chk_loop.setFocusPolicy(Qt.NoFocus)
         top_anim.addWidget(self.chk_loop)
+
+        self.btn_record_anim = QPushButton("⏺ Enregistrer...")
+        self.btn_record_anim.setToolTip("Enregistrer l'animation dans un fichier (.gif / .webp / .apng)")
+        self.btn_record_anim.setFocusPolicy(Qt.NoFocus)
+        self.btn_record_anim.clicked.connect(self.record_animation_dialog)
+        top_anim.addWidget(self.btn_record_anim)
         anim_layout.addLayout(top_anim)
 
         slider_row = QHBoxLayout()
@@ -547,6 +555,10 @@ class VTexMainWindow(QMainWindow):
         act_export = QAction("&Exporter en PNG...", self)
         act_export.triggered.connect(self.export_png_dialog)
         file_menu.addAction(act_export)
+
+        act_record = QAction("&Enregistrer l'animation (.gif / .webp / .apng)...", self)
+        act_record.triggered.connect(self.record_animation_dialog)
+        file_menu.addAction(act_record)
 
         file_menu.addSeparator()
 
@@ -1037,6 +1049,99 @@ class VTexMainWindow(QMainWindow):
                     self, "Erreur", f"Impossible d'enregistrer {out_path}"
                 )
 
+    def record_animation_dialog(self) -> None:
+        prog = self._current_program
+        if prog is None:
+            QMessageBox.information(
+                self, "Aucune page", "Chargez une page Vidéotex ou une animation MultiM d'abord."
+            )
+            return
+
+        default_name = f"{prog.path.stem}.gif"
+        filters = [
+            "Animation GIF (*.gif)",
+            "Animation WebP sans perte (*.webp)",
+            "Animation PNG (*.apng)",
+        ]
+        if ffmpeg_available():
+            filters.append("Vidéo MP4 (*.mp4)")
+            filters.append("Vidéo WebM (*.webm)")
+
+        out_path, selected_filter = QFileDialog.getSaveFileName(
+            self,
+            "Enregistrer le rendu de l'animation",
+            default_name,
+            ";;".join(filters),
+        )
+        if not out_path:
+            return
+
+        # Append extension matching selected filter if user omitted it
+        p = Path(out_path)
+        if not p.suffix:
+            for ext in (".gif", ".webp", ".apng", ".mp4", ".webm"):
+                if ext in selected_filter:
+                    p = p.with_suffix(ext)
+                    break
+
+        if len(prog.frames) > 1:
+            speed_map = {0: "4800", 1: "1200", 2: "slideshow"}
+            speed = speed_map.get(self.combo_speed.currentIndex(), "4800")
+            loop = self.chk_loop.isChecked()
+        else:
+            speed = "1200"
+            loop = True
+
+        opts = RecordOptions(
+            speed=speed,
+            grey_mode=self.screen_widget.grey_mode,
+            scale=2,
+            fps=20,
+            blink_enabled=self.screen_widget.blink_enabled,
+            reveal_masked=self.screen_widget.reveal_masked,
+            loop=loop,
+        )
+
+        progress = QProgressDialog(
+            f"Enregistrement de {prog.title} ({speed})...",
+            "Annuler",
+            0,
+            max(1, prog.total_bytes),
+            self,
+        )
+        progress.setWindowTitle("Enregistrement de l'animation")
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setMinimumDuration(150)
+
+        def on_progress(done: int, total: int) -> bool:
+            progress.setValue(min(done, total))
+            QApplication.processEvents()
+            return not progress.wasCanceled()
+
+        try:
+            res = record_program(prog, p, opts=opts, progress_cb=on_progress)
+            progress.setValue(progress.maximum())
+        except InterruptedError:
+            self.statusBar().showMessage("Enregistrement annulé.")
+            return
+        except Exception as exc:
+            progress.close()
+            QMessageBox.warning(
+                self,
+                "Erreur d'enregistrement",
+                f"Impossible d'enregistrer l'animation :\n{exc}",
+            )
+            return
+        finally:
+            progress.close()
+
+        kb = res.file_size / 1024.0
+        secs = res.duration_ms / 1000.0
+        self.statusBar().showMessage(
+            f"Animation enregistrée : {res.output_path.name} "
+            f"({res.frame_count} images, {secs:.1f} s, {kb:.1f} Ko)"
+        )
+
     # --- Drag & Drop ---
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
@@ -1177,6 +1282,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Exporter la première page/animation en PNG sans ouvrir de fenêtre",
     )
     parser.add_argument(
+        "--record",
+        metavar="OUTPUT.GIF",
+        help="Enregistrer le rendu de l'animation dans un seul fichier (.gif, .webp, .apng, .mp4, .webm)",
+    )
+    parser.add_argument(
+        "--speed",
+        choices=["1200", "4800", "slideshow"],
+        default=None,
+        help="Vitesse pour --record : 1200 (bauds), 4800 (bauds), ou slideshow (défaut: 4800 MultiM / 1200 VDT)",
+    )
+    parser.add_argument(
+        "--fps",
+        type=int,
+        default=20,
+        help="Images par seconde pour --record (défaut: 20)",
+    )
+    parser.add_argument(
+        "--no-loop",
+        action="store_true",
+        help="Ne pas boucler l'animation enregistrée (--record)",
+    )
+    parser.add_argument(
         "--frame",
         type=int,
         default=None,
@@ -1186,11 +1313,37 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--scale",
         type=int,
         default=2,
-        help="Facteur d'échelle pour --export-png (défaut: 2 => 640x500)",
+        help="Facteur d'échelle pour --export-png / --record (défaut: 2 => 640x500)",
     )
     parsed = parser.parse_args(argv)
 
     files = collect_paths(parsed.files) if parsed.files else find_default_images()
+
+    if parsed.record:
+        if not files:
+            print("Erreur : aucun fichier Vidéotex ou MultiM à enregistrer.", file=sys.stderr)
+            return 1
+        prog = load_program(files[0])
+        speed = parsed.speed or ("4800" if len(prog.frames) > 1 else "1200")
+        opts = RecordOptions(
+            speed=speed,
+            grey_mode=not parsed.color,
+            scale=max(1, parsed.scale),
+            fps=max(5, parsed.fps),
+            blink_enabled=True,
+            loop=not parsed.no_loop,
+        )
+        try:
+            res = record_program(prog, parsed.record, opts=opts)
+        except Exception as exc:
+            print(f"Erreur lors de l'enregistrement : {exc}", file=sys.stderr)
+            return 1
+        print(
+            f"Enregistré : {res.output_path} "
+            f"({res.frame_count} images, {res.duration_ms / 1000.0:.1f} s, "
+            f"{res.file_size / 1024.0:.1f} Ko)"
+        )
+        return 0
 
     if parsed.export_png:
         if not files:

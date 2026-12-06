@@ -18,12 +18,15 @@ A Linux-ready Python and PySide6 port of **VTEX**, the classic MS-DOS Minitel 2 
 - **MultiM Multi-Page Animations & Scripts**:
   - Parses **MultiM v2.26** sequence files (such as extensionless `^DESSIN` / `^DESSINB` scripts referencing `.001`..`.NNN` Videotex page sequences) as well as `.DES` / `.MLM` MultiM drawing scripts (`^LOCATE`, `^LIGNE`, `^FF`, `^GRAPH`, `^TEXTE`, `^*`, `^$`, `^REP`, `^AFFICHE`, `^DELAY`, `^PAUSE`, and numeric command IDs).
   - Automatic animated playback with speed selection (`1200 bauds`, `4800 bauds`, or instant slideshow), frame slider, Play/Pause (`F2`), frame stepping (`Ctrl+Left` / `Ctrl+Right`), and loop toggle.
+- **Single-File Animation Recording**: Record the progressive rendering of any MultiM animation (or single `.VDT` page at 1200 baud) into a single lossless **Animated GIF (`.gif`)**, **Animated WebP (`.webp`)**, **APNG (`.apng`)**, or **MP4 / WebM** video (when `ffmpeg` is installed) — from both the GUI (`⏺ Enregistrer...` / `Fichier -> Enregistrer l'animation`) and the CLI (`--record`).
 - **Desktop & CLI Ergonomics**: File/folder picker, drag-and-drop, clickable page list, and crisp PNG screenshot export (both GUI and headless CLI, with `--frame N` for MultiM animations).
 
 ## Requirements
 
 - Python 3.10+
 - [PySide6](https://pypi.org/project/PySide6/) (`>= 6.5`)
+- [Pillow](https://pypi.org/project/Pillow/) (`>= 10.0`, for recording `.gif`, `.webp`, `.apng` animations)
+- Optional: `ffmpeg` on `PATH` for `.mp4` / `.webm` video recording
 
 ```bash
 pip install -r requirements.txt
@@ -42,6 +45,11 @@ pip install -r requirements.txt
 # Headless PNG export (default scale 2 => 640x500; use --frame N for MultiM sequences)
 ./vtex.py path/to/page.vdt --color --export-png page.png --scale 2
 ./vtex.py path/to/GEN --frame 7 --color --export-png gen_step7.png
+
+# Record a MultiM animation or VDT reveal into a single animated file (.gif, .webp, .apng, .mp4, .webm)
+./vtex.py path/to/GEN --color --record gen.gif
+./vtex.py path/to/DOLLAR --color --speed 4800 --record dollar.webp
+./vtex.py path/to/page.vdt --speed 1200 --record page_1200b.gif
 ```
 
 ## Keyboard Shortcuts
@@ -66,6 +74,7 @@ pip install -r requirements.txt
 - `vtex_py/vdtdisp.py` — 40×25 display RAM, complement map, DRCS storage, serial attribute propagation, and character inspection helpers.
 - `vtex_py/emulm2.py` — Minitel 2 Videotex state machine and terminal emulator.
 - `vtex_py/multim.py` — MultiM v2.26 script parser and multi-page animation (`^DESSIN` / `^DESSINB` / `.DES` / `.MLM`) compiler.
+- `vtex_py/recorder.py` — Single-file animation recorder (`.gif`, `.webp`, `.apng`, and optional `ffmpeg` `.mp4`/`.webm`).
 - `vtex_py/screen.py` — PySide6 `MinitelScreenWidget` renderer with blinking, block cursor, click-to-inspect, and PNG export.
 - `vtex_py/inspector.py` — PySide6 `CharInspectorWidget` showing cursor coordinates, 8×10 matrix, and Videotex attributes.
 - `vtex_py/app.py` — PySide6 `VTexMainWindow` application shell and CLI argument handling.
