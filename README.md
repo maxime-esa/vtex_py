@@ -1,0 +1,78 @@
+# VTEX (Python / PySide6)
+
+A Linux-ready Python and PySide6 port of **VTEX**, the classic MS-DOS Minitel 2 Videotex (`.VDT`, `.PAG`, etc.) page decoder, viewer, and interactive terminal emulator originally written in Turbo Pascal by **Thierry Jaouen**.
+
+## Features
+
+- **Faithful Minitel 2 Videotex emulation**:
+  - 40×25 screen (line 0 status bar with the classic inverted `C` indicator + 24 display rows).
+  - Complete **G0** alphanumeric, **G1** joint/disjoint semi-graphic mosaic, and **G2** accented/symbol character sets using the exact 8×10 bitmap matrices from VTEX.
+  - Full **DRCS** (`G'0` and `G'1`) downloadable custom character set support.
+  - Double-width, double-height, and double-size characters (with authentic two-row complement attribute handling).
+  - Serial/latent attributes & delimiters (background color, underline/disjoint, masking), inverse video, blinking text, and full-screen masking (`ESC # SP X` / `ESC # SP _`).
+  - Support for `REP`, `CAN`, `PRO1`–`PRO3`, `ISO 2022`, and `ISO 6429` (`CSI`) control sequences.
+- **Authentic Palettes**: Instant toggle (`F1`) between Minitel luminance-ordered **Greyscale** and **VGA Color** palettes matching `VIDEO60`'s original 6-bit DAC tables.
+- **1200-Baud Playback**: Replay pages instantaneously (`Home`) or at authentic **1200 baud** (`Ctrl+Home`, pressing any key completes rendering immediately).
+- **Minitel Character Inspector**: Inspect any cell via arrow keys or mouse click — displays line/column and US addressing codes (`L:yy C:xx [XY]`), character set & hex code (`G0`, `G1`, `G2`, `G'0`, `G'1`, `VIDE`, `COMPLEM.`), enlarged 8×10 pixel bitmap preview, and all Videotex attributes.
+- **Interactive Minitel Keyboard**: Type directly into the Minitel screen (`Esc`, `Ctrl+L` to clear, printable ASCII, etc.).
+- **Desktop & CLI Ergonomics**: File/folder picker, drag-and-drop, clickable page list, and crisp PNG screenshot export (both GUI and headless CLI).
+
+## Requirements
+
+- Python 3.10+
+- [PySide6](https://pypi.org/project/PySide6/) (`>= 6.5`)
+
+```bash
+pip install -r requirements.txt
+```
+
+## Usage
+
+```bash
+# Launch the GUI (open files via Fichier -> Ouvrir or drag-and-drop)
+./vtex.py
+
+# Open specific Videotex files, globs, or a directory
+./vtex.py path/to/page.vdt
+./vtex.py path/to/pages/*.vdt --color
+./vtex.py path/to/vdt_folder/
+
+# Headless PNG export (default scale 2 => 640x500)
+./vtex.py path/to/page.vdt --color --export-png page.png --scale 2
+```
+
+## Keyboard Shortcuts
+
+| Key | Action |
+| --- | --- |
+| `PgDn` | Next page |
+| `PgUp` | Previous page |
+| `Home` | Replay current page immediately |
+| `Ctrl+Home` | Replay current page at 1200 baud (press any key to finish) |
+| `F1` | Toggle Minitel Greyscale / VGA Color palette |
+| `Arrow keys` | Move Minitel cursor (also updates the character inspector) |
+| `F10` / `Alt+X` / `Alt+Q` | Quit |
+| ASCII / `Esc` / `Ctrl+*` | Forwarded directly to the Minitel 2 emulator (e.g. `Esc` `T` `Space`, `Ctrl+L`) |
+
+## Project Structure
+
+- `vtex.py` — Executable CLI & GUI entry point.
+- `vtex_py/fonts.py` — 8×10 Minitel bitmap font matrices, mosaic generators, double-size scaler, and VGA Color / Minitel Greyscale palettes.
+- `vtex_py/vdtdisp.py` — 40×25 display RAM, complement map, DRCS storage, serial attribute propagation, and character inspection helpers.
+- `vtex_py/emulm2.py` — Minitel 2 Videotex state machine and terminal emulator.
+- `vtex_py/screen.py` — PySide6 `MinitelScreenWidget` renderer with blinking, block cursor, click-to-inspect, and PNG export.
+- `vtex_py/inspector.py` — PySide6 `CharInspectorWidget` showing cursor coordinates, 8×10 matrix, and Videotex attributes.
+- `vtex_py/app.py` — PySide6 `VTexMainWindow` application shell and CLI argument handling.
+
+## Credits & Original Author
+
+This project is a Python / PySide6 port of **VTEX v1.1b** (including units `VTEX`, `EMULM2`, `VDTDISP`, `VIDEO60`, and `COLORS`), originally designed and authored in Turbo Pascal for MS-DOS by:
+
+- **Thierry Jaouen** — Copyright © 1995–2003
+- Original website: `http://logicos.free.fr`
+
+None of the original MS-DOS binaries, Turbo Pascal sources, documentation, or sample `.VDT` pages are included in this repository.
+
+## License
+
+In accordance with Thierry Jaouen's original notice (*non-commercial use only, attribution preserved, provided as-is without warranty*), this Python / PySide6 port is distributed under **CC BY-NC-SA 4.0** with the original non-commercial restriction preserved. See [LICENSE](LICENSE) for full details.

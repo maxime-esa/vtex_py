@@ -1,0 +1,49 @@
+VTEX (Python / PySide6 Port) — Non-Commercial License
+=====================================================
+
+This Python / PySide6 application is a port of VTEX v1.1b, originally
+written in Turbo Pascal for MS-DOS by Thierry Jaouen (1995–2003,
+http://logicos.free.fr).
+
+Original Author's Notice (VTEX, July 2003):
+-------------------------------------------
+  "Le logiciel, sa documentation et ses sources, sont dans le Domaine Public.
+   Ils ne doivent pas faire l'objet d'une transaction commerciale.
+   Ils peuvent être copiés et utilisés sans restriction, cependant ils ne
+   doivent pas être modifiés.
+   L'auteur ne peut pas être tenu responsable de dommages directs ou indirects
+   découlant de l'utilisation de ce logiciel.
+   Tous droits réservés.
+   Copyright (c) 2003 Thierry Jaouen — http://logicos.free.fr"
+
+Terms for this Python / PySide6 Port:
+-------------------------------------
+To remain strictly compatible with Thierry Jaouen's original non-commercial
+terms, this port is distributed under the Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 International License (CC BY-NC-SA 4.0)
+together with the following conditions:
+
+1. Attribution:
+   You must give appropriate credit to the original author, Thierry Jaouen
+   (VTEX v1.1b for MS-DOS, Copyright (c) 1995–2003, http://logicos.free.fr),
+   and preserve this license notice in all copies or substantial portions of
+   this software.
+
+2. Non-Commercial Use Only:
+   This software and its source code may be copied, used, and distributed for
+   non-commercial purposes only. They must NOT be the subject of any
+   commercial transaction.
+
+3. Original Files Excluded:
+   None of Thierry Jaouen's original MS-DOS executables, documentation, sample
+   pages, or Turbo Pascal source files are redistributed or modified in this
+   repository.
+
+4. Disclaimer of Warranty:
+   THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED. IN NO EVENT SHALL THE ORIGINAL AUTHOR OR THE PORT CONTRIBUTORS BE
+   HELD LIABLE FOR ANY DIRECT OR INDIRECT DAMAGES ARISING FROM THE USE OF THIS
+   SOFTWARE.
+
+Full text of CC BY-NC-SA 4.0:
+https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode

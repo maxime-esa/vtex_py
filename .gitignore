@@ -1,0 +1,20 @@
+# Original MS-DOS VTEX application (code, docs, binaries, sample images)
+/Doc/
+/EXE_TPU/
+/IMAGES/
+/PUBLIC/
+/Source/
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
