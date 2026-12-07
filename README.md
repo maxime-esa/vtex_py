@@ -29,6 +29,7 @@ Voici un enregistrement d'époque (probablement 1990) d'un chat sur un serveur M
 - **Serveur MultiM v2.26 local & Clavier Minitel complet** :
   - Interpréteur complet du langage **MultiM `.MLM`** (variables, registres `A`/`X`, champs `^DEFCHAMPS`/`^EDIT`/`^LISTE`, branchements `^GOTO`/`^GOSUB`/`^CLE`/`^DO`..`^ENDDO`, conditions `^IF`/`^IFA*`/`^IFX*`, gestion des utilisateurs `.USR` 475 octets `^USER`, boîtes aux lettres `.MSS`/`.MSG` et rubriques `.TXT`).
   - Clavier de fonctions Minitel intégré (`SOMMAIRE`, `ANNULATION`, `RETOUR`, `RÉPÉTITION`, `GUIDE`, `CORRECTION`, `SUITE`, `ENVOI`, `CONNEXION/FIN`) utilisable à la souris ou au clavier, avec débit configurable (`Instantané`, `4800 bauds`, `1200 bauds`).
+  - **Panneau Sysop (`⚙ Sysop` / `F12` / `--sysop`)** : liste complète et filtrable de tous les utilisateurs enregistrés (`.USR`) avec affichage des mots de passe, statistiques de connexion, nombre de messages en BAL, et envoi en direct d'un message Sysop sur la ligne 0 de l'écran Minitel sans perturber la saisie de l'utilisateur connecté.
 - **Enregistrement d'animation dans un seul fichier** : enregistrez le rendu progressif de toute animation MultiM (ou d'une page `.VDT` à n'importe quel débit) dans un seul fichier sans perte **GIF animé (`.gif`)**, **WebP animé (`.webp`)**, **APNG (`.apng`)**, ou vidéo **MP4 / WebM** (si `ffmpeg` est installé) — aussi bien depuis l'interface graphique (`⏺ Enregistrer...` / `Fichier -> Enregistrer l'animation`) qu'en ligne de commande (`--record`, `--speed`).
 - **Ergonomie bureau & ligne de commande** : sélecteur de fichiers/dossiers, glisser-déposer, liste cliquable des pages et export PNG net (en mode graphique ou en ligne de commande, avec `--frame N` pour les séquences MultiM).
 
@@ -54,7 +55,7 @@ pip install -r requirements.txt
 ./vtex.py chemin/vers/dossier_vdt/
 
 # Lancer un serveur MultiM local (dossier racine, dossier MLM ou fichier ACCUEIL.MLM)
-./vtex.py --server chemin/vers/OB1 --color
+./vtex.py --server chemin/vers/OB1 --color --sysop
 ./vtex.py chemin/vers/OB1/MLM/ACCUEIL.MLM --color
 
 # Export PNG en ligne de commande (échelle 2 par défaut => 640x500 ; --frame N pour les séquences MultiM)
@@ -107,6 +108,7 @@ pip install -r requirements.txt
 - `vtex_py/mlm_interp.py` — Interpréteur complet du langage serveur MultiM v2.26 (`.MLM`).
 - `vtex_py/mlm_users.py` — Gestionnaire de base utilisateurs MultiM (`.USR` 475 octets) et de boîtes aux lettres / rubriques (`.MSS`, `.MSG`, `.TXT`).
 - `vtex_py/keypad.py` — Clavier de fonctions Minitel PySide6 et barre de contrôle du serveur local.
+- `vtex_py/sysop.py` — Panneau de contrôle Sysop (liste des utilisateurs `.USR` / mots de passe et envoi de messages en ligne 0).
 - `vtex_py/recorder.py` — Enregistreur d'animations dans un seul fichier (`.gif`, `.webp`, `.apng`, et `.mp4`/`.webm` via `ffmpeg`).
 - `vtex_py/screen.py` — Widget PySide6 `MinitelScreenWidget` avec clignotement, curseur bloc, clic d'inspection et export PNG.
 - `vtex_py/inspector.py` — Widget PySide6 `CharInspectorWidget` affichant les coordonnées curseur, la matrice 8×10 et les attributs Vidéotex.

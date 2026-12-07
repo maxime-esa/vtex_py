@@ -33,6 +33,7 @@ class MinitelKeypadWidget(QGroupBox):
     functionKeyPressed = Signal(str)
     reconnectRequested = Signal()
     exitServerRequested = Signal()
+    sysopRequested = Signal()
     speedChanged = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -67,6 +68,18 @@ class MinitelKeypadWidget(QGroupBox):
         self.combo_speed.setCurrentIndex(0)
         self.combo_speed.currentIndexChanged.connect(self._on_speed_idx)
         top.addWidget(self.combo_speed)
+
+        self.btn_sysop = QPushButton("⚙ Sysop (F12)")
+        self.btn_sysop.setToolTip(
+            "Ouvrir le panneau Sysop (liste des utilisateurs, mots de passe, message ligne 0)"
+        )
+        self.btn_sysop.setStyleSheet(
+            "QPushButton { background-color: #3b4b6b; border: 1px solid #6b88bd; font-weight: bold; }"
+            "QPushButton:hover { background-color: #4a5e85; }"
+        )
+        self.btn_sysop.setFocusPolicy(Qt.NoFocus)
+        self.btn_sysop.clicked.connect(self.sysopRequested.emit)
+        top.addWidget(self.btn_sysop)
 
         self.btn_reconnect = QPushButton("↻ Relancer")
         self.btn_reconnect.setToolTip("Redémarrer le serveur MultiM depuis le début")

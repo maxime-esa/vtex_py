@@ -34,7 +34,7 @@ from . import __version__
 from .emulm2 import EmulM2
 from .inspector import CharInspectorWidget
 from .keypad import MinitelKeypadWidget
-from .mlm_interp import MultiMInterpreter, WaitMode
+from .mlm_interp import MultiMInterpreter, WaitMode, text_to_vdt_bytes
 from .multim import (
     RAW_VDT_EXTENSIONS,
     MultiMFrame,
@@ -45,6 +45,7 @@ from .multim import (
 )
 from .recorder import RecordOptions, ffmpeg_available, record_program
 from .screen import MinitelScreenWidget
+from .sysop import SysopPanelWindow
 from .vdtdisp import VDispScreen
 
 # 1200 baud = 120 bytes/sec (10 bits/byte) -> ~8.33 ms/byte (VTEX.PAS delay(8))
@@ -114,6 +115,16 @@ QComboBox QAbstractItemView {
     background-color: #1f2430;
     border: 1px solid #3d4659;
     selection-background-color: #3b5575;
+}
+QLineEdit {
+    background-color: #11141a;
+    border: 1px solid #3d4659;
+    border-radius: 4px;
+    padding: 4px 6px;
+    color: #eceff4;
+}
+QLineEdit:focus {
+    border-color: #88c0d0;
 }
 QListWidget {
     background-color: #11141a;
@@ -281,6 +292,7 @@ class VTexMainWindow(QMainWindow):
         files: list[Path],
         start_color: bool = False,
         server_target: Optional[Path] = None,
+        open_sysop: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -305,6 +317,7 @@ class VTexMainWindow(QMainWindow):
         self._server_root: Optional[Path] = None
         self._server_speed: str = "instant"
         self._server_tx_queue = bytearray()
+        self._sysop_win: Optional[SysopPanelWindow] = None
 
         # Core Minitel 2 screen & emulator
         self.vdisp = VDispScreen(use_drcs=True)
@@ -344,6 +357,8 @@ class VTexMainWindow(QMainWindow):
         self._refresh_file_list()
         if server_target is not None:
             self.start_server_mode(server_target)
+            if open_sysop:
+                self.open_sysop_panel()
         elif self.files:
             self.load_page(0, slow=False)
         else:
@@ -493,6 +508,7 @@ class VTexMainWindow(QMainWindow):
         self.keypad.functionKeyPressed.connect(self._on_minitel_key)
         self.keypad.reconnectRequested.connect(self._restart_server_session)
         self.keypad.exitServerRequested.connect(self.stop_server_mode)
+        self.keypad.sysopRequested.connect(self.open_sysop_panel)
         self.keypad.speedChanged.connect(self._on_server_speed_changed)
         self.keypad.setVisible(False)
         center_col.addWidget(self.keypad)
@@ -651,6 +667,12 @@ class VTexMainWindow(QMainWindow):
         act_reveal.setCheckable(True)
         act_reveal.toggled.connect(self.screen_widget.set_reveal_masked)
         view_menu.addAction(act_reveal)
+
+        view_menu.addSeparator()
+
+        act_sysop = QAction("Panneau &Sysop (F12)...", self)
+        act_sysop.triggered.connect(self.open_sysop_panel)
+        view_menu.addAction(act_sysop)
 
         page_menu = menu_bar.addMenu("&Page")
         act_next = QAction("Page &suivante (PgDn)", self)
@@ -1044,6 +1066,9 @@ class VTexMainWindow(QMainWindow):
         self.lbl_filesize.setText(f"Racine : {server_root.name}/")
         self.lbl_counter.setText("SERVEUR LOCAL")
         self._server.start(entry_mlm)
+        if self._sysop_win is not None:
+            self._sysop_win.set_user_manager(self._server.users)
+            self._sync_sysop_window()
         self.screen_widget.mark_dirty()
         self._refresh_inspector()
         self.screen_widget.setFocus()
@@ -1056,6 +1081,9 @@ class VTexMainWindow(QMainWindow):
         self._server_delay_timer.stop()
         self._server_tx_timer.stop()
         self._server_tx_queue.clear()
+        if self._sysop_win is not None:
+            self._sysop_win.close()
+            self._sysop_win = None
         if self._server is not None:
             self._server.users.release_user()
             self._server = None
@@ -1064,6 +1092,70 @@ class VTexMainWindow(QMainWindow):
             self.load_page(max(0, self.current_index), slow=False)
         else:
             self._show_welcome_screen()
+
+    def open_sysop_panel(self) -> None:
+        if self._server is None:
+            QMessageBox.information(
+                self,
+                "Mode serveur requis",
+                "Le panneau Sysop est disponible lorsque le serveur MultiM local est actif.",
+            )
+            return
+        if self._sysop_win is None:
+            self._sysop_win = SysopPanelWindow(self._server.users, parent=self)
+            self._sysop_win.sendLine0Requested.connect(self.send_sysop_line0)
+            self._sysop_win.clearLine0Requested.connect(self.clear_sysop_line0)
+        else:
+            self._sysop_win.set_user_manager(self._server.users)
+        self._sync_sysop_window()
+        self._sysop_win.show()
+        self._sysop_win.raise_()
+        self._sysop_win.activateWindow()
+
+    def _sync_sysop_window(self) -> None:
+        if self._sysop_win is None or self._server is None:
+            return
+        user_name = self._server.vars.get("NOM", "")
+        prog_name = self._server.prog.path.name if self._server.prog else ""
+        self._sysop_win.set_session_context(user_name, prog_name)
+
+    def send_sysop_line0(self, text: str, style_prefix: bytes = b"\x1bG") -> None:
+        """Write a live Sysop message on line 0 without disturbing the user's cursor/input."""
+        self._flush_server_tx()
+        was_situ = self.emul.situ.copy()
+        was_saved = self.emul.saved
+        was_save = self.emul.save.copy()
+
+        # Trim to fit before Minitel's col 36..38 status indicator ('  C')
+        max_chars = 34 if style_prefix.endswith(b" ") else 35
+        payload = (
+            b"\x1f@A\x18"
+            + style_prefix
+            + text_to_vdt_bytes(text[:max_chars])
+        )
+        self.emul.emul_bytes(payload)
+
+        # Restore exact cursor state so active ^INPUT / ^EDIT / ^LISTE is untouched
+        self.emul.situ = was_situ
+        self.emul.saved = was_saved
+        self.emul.save = was_save
+        self.screen_widget.mark_dirty()
+        self._refresh_inspector()
+        self.statusBar().showMessage(f"[Sysop -> Ligne 0] {text[:max_chars]}")
+
+    def clear_sysop_line0(self) -> None:
+        """Clear line 0 without disturbing the user's cursor/input."""
+        self._flush_server_tx()
+        was_situ = self.emul.situ.copy()
+        was_saved = self.emul.saved
+        was_save = self.emul.save.copy()
+        self.emul.emul_bytes(b"\x1f@A\x18")
+        self.emul.situ = was_situ
+        self.emul.saved = was_saved
+        self.emul.save = was_save
+        self.screen_widget.mark_dirty()
+        self._refresh_inspector()
+        self.statusBar().showMessage("[Sysop] Ligne 0 effacée.")
 
     def _on_server_speed_changed(self, speed: str) -> None:
         self._server_speed = speed
@@ -1110,6 +1202,7 @@ class VTexMainWindow(QMainWindow):
     def _on_server_status(self, msg: str) -> None:
         user_name = self._server.vars.get("NOM", "") if self._server else ""
         self.keypad.set_session_info(msg, user_name)
+        self._sync_sysop_window()
         self.statusBar().showMessage(f"[MultiM] {msg}")
 
     def _on_server_delay(self, ms: int) -> None:
@@ -1147,6 +1240,7 @@ class VTexMainWindow(QMainWindow):
             self._server.users.release_user()
             self._server = None
             self.keypad.setVisible(False)
+            self._sync_sysop_window()
         self._stop_playback()
         self.current_index = index % len(self.files)
         path = self.files[self.current_index]
@@ -1420,6 +1514,11 @@ class VTexMainWindow(QMainWindow):
             self.toggle_palette()
             return True
 
+        # Sysop control panel toggle: F12
+        if key == Qt.Key_F12:
+            self.open_sysop_panel()
+            return True
+
         # --- Local MultiM Server Mode Keyboard Handling ---
         if self._server is not None:
             if self._server.wait_mode == WaitMode.STOPPED:
@@ -1557,6 +1656,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Démarrer un serveur MultiM local (dossier OB1, dossier MLM ou fichier ACCUEIL.MLM)",
     )
     parser.add_argument(
+        "--sysop",
+        action="store_true",
+        help="Ouvrir automatiquement le panneau Sysop au démarrage du serveur MultiM",
+    )
+    parser.add_argument(
         "--color",
         action="store_true",
         help="Démarrer en mode Couleurs VGA au lieu du mode Gris Minitel",
@@ -1669,7 +1773,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         server_target = Path(parsed.files[0])
 
     win = VTexMainWindow(
-        files=files, start_color=parsed.color, server_target=server_target
+        files=files,
+        start_color=parsed.color,
+        server_target=server_target,
+        open_sysop=parsed.sysop,
     )
     win.show()
     return app.exec()

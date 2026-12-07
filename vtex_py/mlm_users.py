@@ -105,7 +105,8 @@ class MultiMUserManager:
         if not self.usrdir.is_dir():
             return
         try:
-            for p in self.usrdir.iterdir():
+            entries = sorted(self.usrdir.iterdir(), key=lambda p: p.name.upper())
+            for p in entries:
                 if not p.is_file() or p.suffix.lower() != ".usr":
                     continue
                 try:
@@ -117,7 +118,11 @@ class MultiMUserManager:
                 rec = UserRecord.from_bytes(raw)
                 code = rec.code_id or p.stem
                 if code:
-                    self._code_to_path[code.upper()] = p.resolve()
+                    code_key = code.upper()
+                    existing = self._code_to_path.get(code_key)
+                    # Prefer the canonical `<code_id>.USR` file over older renamed copies
+                    if existing is None or p.stem.upper() == code_key:
+                        self._code_to_path[code_key] = p.resolve()
                 if rec.pseudo:
                     self._pseudo_to_code[rec.pseudo.strip().upper()] = code
         except OSError:
@@ -241,6 +246,37 @@ class MultiMUserManager:
         if rec and rec.pseudo:
             self._pseudo_to_code.pop(rec.pseudo.strip().upper(), None)
         return True
+
+    def list_all_users(self) -> list[UserRecord]:
+        """Return all valid .USR accounts currently stored in `usrdir`, sorted by pseudo."""
+        self.rescan()
+        records: list[UserRecord] = []
+        for path in self._code_to_path.values():
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                continue
+            if len(raw) < USR_OFF_CUMUL + 2:
+                continue
+            rec = UserRecord.from_bytes(raw)
+            if not rec.code_id:
+                rec.code_id = path.stem
+            records.append(rec)
+        records.sort(key=lambda r: (r.pseudo.lower(), r.code_id))
+        return records
+
+    def mailbox_message_count(self, code_id: str, lines_per_msg: int = 19) -> int:
+        """Return number of messages in `{code_id}.MSS` inside `usrdir`."""
+        if not self.usrdir.is_dir():
+            return 0
+        target = f"{code_id.strip().lower()}.mss"
+        try:
+            for child in self.usrdir.iterdir():
+                if child.is_file() and child.name.lower() == target:
+                    return len(read_text_lines(child)) // max(1, lines_per_msg)
+        except OSError:
+            pass
+        return 0
 
     @staticmethod
     def _extract_field(
