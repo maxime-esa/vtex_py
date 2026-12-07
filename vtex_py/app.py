@@ -126,6 +126,31 @@ QLineEdit {
 QLineEdit:focus {
     border-color: #88c0d0;
 }
+QTabWidget::pane {
+    border: 1px solid #323949;
+    border-radius: 4px;
+    background-color: #161920;
+    top: -1px;
+}
+QTabBar::tab {
+    background-color: #1e232e;
+    color: #9aa5b8;
+    border: 1px solid #323949;
+    border-bottom: none;
+    border-top-left-radius: 4px;
+    border-top-right-radius: 4px;
+    padding: 6px 12px;
+    margin-right: 2px;
+}
+QTabBar::tab:selected {
+    background-color: #2b3344;
+    color: #eceff4;
+    font-weight: bold;
+}
+QTabBar::tab:hover:!selected {
+    background-color: #252b38;
+    color: #d8dee9;
+}
 QListWidget {
     background-color: #11141a;
     border: 1px solid #323949;

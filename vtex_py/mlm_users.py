@@ -7,10 +7,16 @@ CP850 text mailbox/rubrique files (matching MULTIM.EXE / OB1 server conventions)
 from __future__ import annotations
 
 import struct
+import textwrap
 import zlib
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
+
+MAILBOX_LINES_PER_MSG = 19
+MAILBOX_BODY_LINES = 16
+MAILBOX_MAX_COLS = 40
 
 USR_RECORD_SIZE = 475
 USR_OFF_CODE = 0        # String[8]  (9 bytes: len + 8 chars)
@@ -36,6 +42,55 @@ def _write_pstr(buf: bytearray, offset: int, max_len: int, value: str) -> None:
     buf[offset + 1 : offset + 1 + len(encoded)] = encoded
     for i in range(offset + 1 + len(encoded), offset + 1 + max_len):
         buf[i] = 0
+
+
+@dataclass
+class MailboxMessage:
+    """One 19-line MultiM/OB1 mailbox message stored in `{code_id}.MSS`."""
+
+    index: int  # 1-based message number
+    recipient: str
+    sender: str
+    date: str
+    body_lines: list[str] = field(default_factory=list)
+
+    @property
+    def body_text(self) -> str:
+        # Trim trailing empty padding lines for clean display
+        end = len(self.body_lines)
+        while end > 0 and not self.body_lines[end - 1].strip():
+            end -= 1
+        return "\n".join(self.body_lines[:end])
+
+
+def format_mailbox_body(
+    body: str,
+    max_lines: int = MAILBOX_BODY_LINES,
+    max_cols: int = MAILBOX_MAX_COLS,
+) -> list[str]:
+    """Wrap and pad a plain-text message body to `max_lines` x `max_cols` for MultiM BAL."""
+    out: list[str] = []
+    for raw_line in body.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if not raw_line:
+            out.append("")
+        elif len(raw_line) <= max_cols:
+            out.append(raw_line)
+        else:
+            wrapped = textwrap.wrap(
+                raw_line,
+                width=max_cols,
+                break_long_words=True,
+                break_on_hyphens=False,
+                replace_whitespace=False,
+                drop_whitespace=True,
+            )
+            out.extend(wrapped if wrapped else [""])
+        if len(out) >= max_lines:
+            break
+    out = [ln[:max_cols] for ln in out[:max_lines]]
+    while len(out) < max_lines:
+        out.append("")
+    return out
 
 
 @dataclass
@@ -265,18 +320,175 @@ class MultiMUserManager:
         records.sort(key=lambda r: (r.pseudo.lower(), r.code_id))
         return records
 
-    def mailbox_message_count(self, code_id: str, lines_per_msg: int = 19) -> int:
+    def mailbox_file_path(self, code_id: str, ext: str = ".MSS") -> Path:
+        """Resolve existing `{code_id}{ext}` case-insensitively in `usrdir`, or default uppercase path."""
+        clean_ext = ext if ext.startswith(".") else f".{ext}"
+        target = f"{code_id.strip().lower()}{clean_ext.lower()}"
+        if self.usrdir.is_dir():
+            try:
+                for child in self.usrdir.iterdir():
+                    if child.is_file() and child.name.lower() == target:
+                        return child.resolve()
+            except OSError:
+                pass
+        return (self.usrdir / f"{code_id.strip()}{clean_ext.upper()}").resolve()
+
+    def has_unread_mail(self, code_id: str) -> bool:
+        """Return True if the unread-mail flag `{code_id}.MSG` exists."""
+        return self.mailbox_file_path(code_id, ".MSG").is_file()
+
+    def mailbox_message_count(
+        self, code_id: str, lines_per_msg: int = MAILBOX_LINES_PER_MSG
+    ) -> int:
         """Return number of messages in `{code_id}.MSS` inside `usrdir`."""
-        if not self.usrdir.is_dir():
+        mss = self.mailbox_file_path(code_id, ".MSS")
+        if not mss.is_file():
             return 0
-        target = f"{code_id.strip().lower()}.mss"
         try:
-            for child in self.usrdir.iterdir():
-                if child.is_file() and child.name.lower() == target:
-                    return len(read_text_lines(child)) // max(1, lines_per_msg)
+            return len(read_text_lines(mss)) // max(1, lines_per_msg)
         except OSError:
-            pass
-        return 0
+            return 0
+
+    def read_mailbox_messages(
+        self, code_id: str, lines_per_msg: int = MAILBOX_LINES_PER_MSG
+    ) -> list[MailboxMessage]:
+        """Parse all messages in `{code_id}.MSS` (19 lines per message in OB1)."""
+        mss = self.mailbox_file_path(code_id, ".MSS")
+        if not mss.is_file():
+            return []
+        try:
+            lines = read_text_lines(mss)
+        except OSError:
+            return []
+        stride = max(4, lines_per_msg)
+        messages: list[MailboxMessage] = []
+        for idx, start in enumerate(range(0, len(lines), stride), start=1):
+            chunk = lines[start : start + stride]
+            if len(chunk) < 3:
+                continue
+            recipient = chunk[0].strip()
+            sender = chunk[1].strip()
+            date_str = chunk[2].strip()
+            body = list(chunk[3:])
+            while len(body) < stride - 3:
+                body.append("")
+            messages.append(
+                MailboxMessage(
+                    index=idx,
+                    recipient=recipient,
+                    sender=sender,
+                    date=date_str,
+                    body_lines=body,
+                )
+            )
+        return messages
+
+    def append_mailbox_message(
+        self,
+        code_id: str,
+        recipient: str,
+        sender: str,
+        body: str,
+        date_str: Optional[str] = None,
+        mark_unread: bool = True,
+        lines_per_msg: int = MAILBOX_LINES_PER_MSG,
+    ) -> MailboxMessage:
+        """Append a 19-line MultiM message to `{code_id}.MSS` and optionally touch `{code_id}.MSG`."""
+        self.usrdir.mkdir(parents=True, exist_ok=True)
+        mss = self.mailbox_file_path(code_id, ".MSS")
+        existing = read_text_lines(mss) if mss.is_file() else []
+        stride = max(4, lines_per_msg)
+        # Ensure existing file aligns cleanly on a message boundary
+        rem = len(existing) % stride
+        if rem != 0:
+            existing.extend([""] * (stride - rem))
+
+        clean_recipient = recipient.strip()[:12]
+        clean_sender = (sender.strip() or "Sysop")[:12]
+        clean_date = (date_str.strip() if date_str else datetime.now().strftime("%d/%m/%Y"))[:10]
+        body_lines = format_mailbox_body(body, max_lines=stride - 3, max_cols=MAILBOX_MAX_COLS)
+
+        new_block = [clean_recipient, clean_sender, clean_date] + body_lines
+        existing.extend(new_block)
+        write_text_lines(mss, existing)
+
+        if mark_unread:
+            msg_flag = self.mailbox_file_path(code_id, ".MSG")
+            if not msg_flag.is_file():
+                msg_flag.write_bytes(b"")
+
+        return MailboxMessage(
+            index=len(existing) // stride,
+            recipient=clean_recipient,
+            sender=clean_sender,
+            date=clean_date,
+            body_lines=body_lines,
+        )
+
+    def delete_mailbox_message(
+        self, code_id: str, msg_index_1based: int, lines_per_msg: int = MAILBOX_LINES_PER_MSG
+    ) -> bool:
+        """Delete a single message (1-based index) from `{code_id}.MSS`."""
+        mss = self.mailbox_file_path(code_id, ".MSS")
+        if not mss.is_file():
+            return False
+        lines = read_text_lines(mss)
+        stride = max(4, lines_per_msg)
+        start = (msg_index_1based - 1) * stride
+        if start < 0 or start >= len(lines):
+            return False
+        del lines[start : start + stride]
+        write_text_lines(mss, lines)
+        return True
+
+    def update_password(self, code_id: str, new_password: str) -> bool:
+        """Change password for `code_id` in `.USR` (and active session if logged in)."""
+        return self.write_field_by_code(code_id, "code", new_password)
+
+    def delete_user_account(self, code_id: str, delete_mailbox: bool = True) -> bool:
+        """Delete a user's `.USR` record(s) and optionally their `.MSS`/`.MSG` mailbox files."""
+        code_up = code_id.strip().upper()
+        deleted = self.delete_by_code(code_id)
+
+        # Also clean up any older duplicate .USR copies sharing the same internal code_id
+        if self.usrdir.is_dir():
+            try:
+                for p in list(self.usrdir.iterdir()):
+                    if not p.is_file() or p.suffix.lower() != ".usr":
+                        continue
+                    try:
+                        raw = p.read_bytes()
+                    except OSError:
+                        continue
+                    if len(raw) >= USR_OFF_CUMUL + 2:
+                        rec = UserRecord.from_bytes(raw)
+                        if (rec.code_id or p.stem).strip().upper() == code_up:
+                            try:
+                                p.unlink()
+                                deleted = True
+                            except OSError:
+                                pass
+            except OSError:
+                pass
+
+        if delete_mailbox:
+            for ext in (".MSS", ".MSG"):
+                mf = self.mailbox_file_path(code_id, ext)
+                if mf.is_file():
+                    try:
+                        mf.unlink()
+                    except OSError:
+                        pass
+
+        if (
+            self.current_user is not None
+            and self.current_user.code_id.strip().upper() == code_up
+        ):
+            self.current_user = None
+            self.current_path = None
+
+        self.rescan()
+        return deleted
 
     @staticmethod
     def _extract_field(

@@ -29,7 +29,7 @@ Here is a vintage recording (probably from 1990) of a live chat session on a Min
 - **Local MultiM v2.26 Server & Full Minitel Keypad**:
   - Complete **MultiM `.MLM`** script interpreter (variables, `A`/`X` registers, `^DEFCHAMPS`/`^EDIT`/`^LISTE` forms & readers, `^GOTO`/`^GOSUB`/`^CLE`/`^DO`..`^ENDDO`, conditionals, 475-byte `.USR` user database `^USER`, `.MSS`/`.MSG` mailboxes, and `.TXT` boards).
   - Built-in Minitel function keypad (`SOMMAIRE`, `ANNULATION`, `RETOUR`, `RÉPÉTITION`, `GUIDE`, `CORRECTION`, `SUITE`, `ENVOI`, `CONNEXION/FIN`) usable via mouse or keyboard shortcuts, with selectable output baud rate (`Instant`, `4800 baud`, `1200 baud`).
-  - **Sysop Control Panel (`⚙ Sysop` / `F12` / `--sysop`)**: searchable table of all registered `.USR` users with password viewing, connection statistics, mailbox message counts, and live Sysop line-0 message broadcasting directly onto the connected user's Minitel screen without disrupting active input.
+  - **Sysop Control Panel (`⚙ Sysop` / `F12` / `--sysop`)**: searchable table of all registered `.USR` users with password viewing, connection statistics, mailbox message counts, live Sysop line-0 message broadcasting without disrupting active input, and double-click on any user to open their management window (read/delete `.MSS` mailbox messages, send a new message with `.MSG` unread notification, change password, or delete the account).
 - **Single-File Animation Recording**: Record the progressive rendering of any MultiM animation (or single `.VDT` page at any baud rate) into a single lossless **Animated GIF (`.gif`)**, **Animated WebP (`.webp`)**, **APNG (`.apng`)**, or **MP4 / WebM** video (when `ffmpeg` is installed) — from both the GUI (`⏺ Enregistrer...` / `Fichier -> Enregistrer l'animation`) and the CLI (`--record`, `--speed`).
 - **Desktop & CLI Ergonomics**: File/folder picker, drag-and-drop, clickable page list, and crisp PNG screenshot export (both GUI and headless CLI, with `--frame N` for MultiM animations).
 
@@ -108,7 +108,7 @@ pip install -r requirements.txt
 - `vtex_py/mlm_interp.py` — Complete MultiM v2.26 server script interpreter (`.MLM`).
 - `vtex_py/mlm_users.py` — MultiM 475-byte `.USR` user database and `.MSS`/`.MSG`/`.TXT` mailbox/board file manager.
 - `vtex_py/keypad.py` — PySide6 Minitel function keypad and local server control widget.
-- `vtex_py/sysop.py` — Sysop Control Panel (`.USR` user/password table and live line-0 message broadcast).
+- `vtex_py/sysop.py` — Sysop Control Panel (`.USR` user/password table, live line-0 broadcast, and per-user mailbox/password/delete dialog).
 - `vtex_py/recorder.py` — Single-file animation recorder (`.gif`, `.webp`, `.apng`, and optional `ffmpeg` `.mp4`/`.webm`).
 - `vtex_py/screen.py` — PySide6 `MinitelScreenWidget` renderer with blinking, block cursor, click-to-inspect, and PNG export.
 - `vtex_py/inspector.py` — PySide6 `CharInspectorWidget` showing cursor coordinates, 8×10 matrix, and Videotex attributes.
