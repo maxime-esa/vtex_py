@@ -33,6 +33,8 @@ from PySide6.QtWidgets import (
 from . import __version__
 from .emulm2 import EmulM2
 from .inspector import CharInspectorWidget
+from .keypad import MinitelKeypadWidget
+from .mlm_interp import MultiMInterpreter, WaitMode
 from .multim import (
     RAW_VDT_EXTENSIONS,
     MultiMFrame,
@@ -234,17 +236,55 @@ def find_default_images() -> list[Path]:
     return []
 
 
+def resolve_server_entry(target: Path) -> Optional[tuple[Path, Path]]:
+    """Resolve a MultiM server target (dir or .MLM file) into (server_root, entry_mlm).
+
+    Accepts:
+      - An .MLM file directly (e.g. OB1/MLM/ACCUEIL.MLM)
+      - An MLM/ directory containing ACCUEIL.MLM (or MENU.MLM / DEBUT.MLM)
+      - A MultiM root directory (e.g. OB1/) containing MLM/ACCUEIL.MLM
+    """
+    p = target.expanduser().resolve()
+    if p.is_file():
+        if p.parent.name.upper() == "MLM":
+            return p.parent.parent, p
+        return p.parent, p
+
+    if p.is_dir():
+        mlm_dir = p
+        server_root = p
+        for child in p.iterdir():
+            if child.is_dir() and child.name.upper() == "MLM":
+                mlm_dir = child.resolve()
+                server_root = p
+                break
+        else:
+            if p.name.upper() == "MLM":
+                server_root = p.parent
+
+        for candidate in ("ACCUEIL.MLM", "DEBUT.MLM", "MENU.MLM"):
+            for child in mlm_dir.iterdir():
+                if child.is_file() and child.name.upper() == candidate:
+                    return server_root, child.resolve()
+        # Fallback: first .MLM file in mlm_dir
+        mlms = sorted(c for c in mlm_dir.iterdir() if c.is_file() and c.suffix.upper() == ".MLM")
+        if mlms:
+            return server_root, mlms[0].resolve()
+    return None
+
+
 class VTexMainWindow(QMainWindow):
-    """Main window replicating VTEX (MS-DOS) with MultiM animation support."""
+    """Main window replicating VTEX (MS-DOS) with MultiM animation & local server support."""
 
     def __init__(
         self,
         files: list[Path],
         start_color: bool = False,
+        server_target: Optional[Path] = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"VTEX {__version__} — Décodeur Vidéotex Minitel 2 & MultiM")
+        self.setWindowTitle(f"VTEX {__version__} — Décodeur Vidéotex Minitel 2 & Serveur MultiM")
         self.setAcceptDrops(True)
 
         self.files: list[Path] = list(files)
@@ -258,6 +298,13 @@ class VTexMainWindow(QMainWindow):
         self._play_byte_pos: int = 0
         self._waiting_between_frames: bool = False
         self._force_1200_baud: bool = False
+
+        # Local MultiM Server state
+        self._server: Optional[MultiMInterpreter] = None
+        self._server_entry: Optional[Path] = None
+        self._server_root: Optional[Path] = None
+        self._server_speed: str = "instant"
+        self._server_tx_queue = bytearray()
 
         # Core Minitel 2 screen & emulator
         self.vdisp = VDispScreen(use_drcs=True)
@@ -275,6 +322,15 @@ class VTexMainWindow(QMainWindow):
         self._frame_pause_timer.setSingleShot(True)
         self._frame_pause_timer.timeout.connect(self._on_frame_pause_done)
 
+        # MultiM server timers (delay & optional baud-limited output)
+        self._server_delay_timer = QTimer(self)
+        self._server_delay_timer.setSingleShot(True)
+        self._server_delay_timer.timeout.connect(self._on_server_delay_done)
+
+        self._server_tx_timer = QTimer(self)
+        self._server_tx_timer.setInterval(BAUD_1200_INTERVAL_MS)
+        self._server_tx_timer.timeout.connect(self._on_server_tx_tick)
+
         self._build_ui()
         self._build_menus()
 
@@ -286,12 +342,14 @@ class VTexMainWindow(QMainWindow):
         self.screen_widget.installEventFilter(self)
 
         self._refresh_file_list()
-        if self.files:
+        if server_target is not None:
+            self.start_server_mode(server_target)
+        elif self.files:
             self.load_page(0, slow=False)
         else:
             self._show_welcome_screen()
 
-        self.resize(1160, 660)
+        self.resize(1180, 700)
         self.screen_widget.setFocus()
 
     def _build_ui(self) -> None:
@@ -430,6 +488,15 @@ class VTexMainWindow(QMainWindow):
         self.anim_box.setVisible(False)
         center_col.addWidget(self.anim_box)
 
+        # Minitel function keypad (visible in local MultiM Server Mode)
+        self.keypad = MinitelKeypadWidget()
+        self.keypad.functionKeyPressed.connect(self._on_minitel_key)
+        self.keypad.reconnectRequested.connect(self._restart_server_session)
+        self.keypad.exitServerRequested.connect(self.stop_server_mode)
+        self.keypad.speedChanged.connect(self._on_server_speed_changed)
+        self.keypad.setVisible(False)
+        center_col.addWidget(self.keypad)
+
         root.addLayout(center_col, stretch=1)
 
         # --- Right panel: File info + Page list + Navigation + Shortcuts ---
@@ -554,6 +621,10 @@ class VTexMainWindow(QMainWindow):
         act_dir = QAction("Ouvrir un &dossier...", self)
         act_dir.triggered.connect(self.open_folder_dialog)
         file_menu.addAction(act_dir)
+
+        act_srv = QAction("Lancer un &serveur MultiM (.MLM)...", self)
+        act_srv.triggered.connect(self.open_server_dialog)
+        file_menu.addAction(act_srv)
 
         file_menu.addSeparator()
 
@@ -921,11 +992,161 @@ class VTexMainWindow(QMainWindow):
                 self._update_anim_controls()
                 self._stream_timer.start()
 
+    # --- Local MultiM Server Mode ---
+
+    def _is_server_active(self) -> bool:
+        return self._server is not None
+
+    def open_server_dialog(self) -> None:
+        start_dir = str(self._server_root) if self._server_root else os.getcwd()
+        path_str, _ = QFileDialog.getOpenFileName(
+            self,
+            "Choisir le programme d'entrée MultiM (ex. ACCUEIL.MLM)",
+            start_dir,
+            "Scripts MultiM (*.mlm *.MLM);;Tous les fichiers (*)",
+        )
+        if path_str:
+            self.start_server_mode(Path(path_str))
+
+    def start_server_mode(self, target: Path) -> None:
+        resolved = resolve_server_entry(target)
+        if resolved is None:
+            QMessageBox.warning(
+                self,
+                "Serveur MultiM introuvable",
+                f"Impossible de trouver un programme .MLM dans :\n{target}",
+            )
+            return
+
+        server_root, entry_mlm = resolved
+        self._stop_playback()
+        self._server_delay_timer.stop()
+        self._server_tx_timer.stop()
+        self._server_tx_queue.clear()
+
+        self._server_root = server_root
+        self._server_entry = entry_mlm
+        self._current_program = None
+
+        self.anim_box.setVisible(False)
+        self.keypad.setVisible(True)
+        self.emul.reset_full()
+
+        self._server = MultiMInterpreter(
+            server_root=server_root,
+            on_vdt_output=self._on_server_vdt_output,
+            on_status=self._on_server_status,
+            on_delay=self._on_server_delay,
+            on_stopped=self._on_server_stopped,
+            get_cursor=self._get_emul_cursor_after_flush,
+        )
+        self.lbl_filename.setText(f"Serveur : {entry_mlm.name}")
+        self.lbl_filesize.setText(f"Racine : {server_root.name}/")
+        self.lbl_counter.setText("SERVEUR LOCAL")
+        self._server.start(entry_mlm)
+        self.screen_widget.mark_dirty()
+        self._refresh_inspector()
+        self.screen_widget.setFocus()
+
+    def _restart_server_session(self) -> None:
+        if self._server_entry is not None:
+            self.start_server_mode(self._server_entry)
+
+    def stop_server_mode(self) -> None:
+        self._server_delay_timer.stop()
+        self._server_tx_timer.stop()
+        self._server_tx_queue.clear()
+        if self._server is not None:
+            self._server.users.release_user()
+            self._server = None
+        self.keypad.setVisible(False)
+        if self.files:
+            self.load_page(max(0, self.current_index), slow=False)
+        else:
+            self._show_welcome_screen()
+
+    def _on_server_speed_changed(self, speed: str) -> None:
+        self._server_speed = speed
+        if speed == "instant":
+            self._flush_server_tx()
+
+    def _flush_server_tx(self) -> None:
+        self._server_tx_timer.stop()
+        if self._server_tx_queue:
+            self.emul.emul_bytes(bytes(self._server_tx_queue))
+            self._server_tx_queue.clear()
+            self.screen_widget.mark_dirty()
+            self._refresh_inspector()
+
+    def _get_emul_cursor_after_flush(self) -> tuple[int, int]:
+        # Ensure cursor coordinates reflect all emitted bytes before ^INPUT grabs them
+        if self._server_tx_queue:
+            self._flush_server_tx()
+        return self.emul.situ.x, self.emul.situ.y
+
+    def _on_server_vdt_output(self, data: bytes) -> None:
+        if self._server_speed == "instant":
+            self.emul.emul_bytes(data)
+            self.screen_widget.mark_dirty()
+            self._refresh_inspector()
+        else:
+            self._server_tx_queue.extend(data)
+            if not self._server_tx_timer.isActive():
+                self._server_tx_timer.start()
+
+    def _on_server_tx_tick(self) -> None:
+        if not self._server_tx_queue:
+            self._server_tx_timer.stop()
+            return
+        take = 4 if self._server_speed == "4800" else 1
+        chunk = bytes(self._server_tx_queue[:take])
+        del self._server_tx_queue[:take]
+        self.emul.emul_bytes(chunk)
+        self.screen_widget.mark_dirty()
+        self._refresh_inspector()
+        if not self._server_tx_queue:
+            self._server_tx_timer.stop()
+
+    def _on_server_status(self, msg: str) -> None:
+        user_name = self._server.vars.get("NOM", "") if self._server else ""
+        self.keypad.set_session_info(msg, user_name)
+        self.statusBar().showMessage(f"[MultiM] {msg}")
+
+    def _on_server_delay(self, ms: int) -> None:
+        self._server_delay_timer.start(max(10, ms))
+
+    def _on_server_delay_done(self) -> None:
+        if self._server is not None:
+            self._server.on_delay_done()
+            self.screen_widget.mark_dirty()
+            self._refresh_inspector()
+
+    def _on_server_stopped(self, reason: str) -> None:
+        self._flush_server_tx()
+        self.keypad.set_session_info(f"{reason} (cliquez Relancer)", "")
+        self.statusBar().showMessage(f"[MultiM] {reason}")
+
+    def _on_minitel_key(self, code: str) -> None:
+        if self._server is None:
+            return
+        self._flush_server_tx()
+        self._server.feed_function_key(code)
+        self.screen_widget.mark_dirty()
+        self._refresh_inspector()
+        self.screen_widget.setFocus()
+
     # --- Page Loading ---
 
     def load_page(self, index: int, slow: bool = False) -> None:
         if not self.files:
             return
+        if self._server is not None:
+            self._server_delay_timer.stop()
+            self._server_tx_timer.stop()
+            self._server_tx_queue.clear()
+            self._server.users.release_user()
+            self._server = None
+            self.keypad.setVisible(False)
         self._stop_playback()
         self.current_index = index % len(self.files)
         path = self.files[self.current_index]
@@ -1199,6 +1420,50 @@ class VTexMainWindow(QMainWindow):
             self.toggle_palette()
             return True
 
+        # --- Local MultiM Server Mode Keyboard Handling ---
+        if self._server is not None:
+            if self._server.wait_mode == WaitMode.STOPPED:
+                if key in (Qt.Key_Return, Qt.Key_Enter):
+                    self._restart_server_session()
+                    return True
+                return False
+
+            fn_key_map = {
+                Qt.Key_Return: "ENV",
+                Qt.Key_Enter: "ENV",
+                Qt.Key_F3: "SOM",
+                Qt.Key_F4: "SUI",
+                Qt.Key_PageDown: "SUI",
+                Qt.Key_F5: "RET",
+                Qt.Key_PageUp: "RET",
+                Qt.Key_F6: "REP",
+                Qt.Key_F7: "GUI",
+                Qt.Key_F8: "ANN",
+                Qt.Key_Escape: "ANN",
+                Qt.Key_Backspace: "COR",
+                Qt.Key_F9: "CON",
+            }
+            if key in fn_key_map:
+                self._on_minitel_key(fn_key_map[key])
+                return True
+            if self._server.wait_mode == WaitMode.EDIT:
+                if key == Qt.Key_Down:
+                    self._on_minitel_key("SUI")
+                    return True
+                if key == Qt.Key_Up:
+                    self._on_minitel_key("RET")
+                    return True
+            if mods & (Qt.ControlModifier | Qt.AltModifier):
+                return False
+            text = event.text()
+            if len(text) == 1 and ord(text) >= 32:
+                self._flush_server_tx()
+                self._server.feed_char(text)
+                self.screen_widget.mark_dirty()
+                self._refresh_inspector()
+                return True
+            return False
+
         # MultiM animation play/pause: F2
         if key == Qt.Key_F2:
             self.toggle_animation_playback()
@@ -1285,6 +1550,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "files",
         nargs="*",
         help="Fichiers Vidéotex (.VDT, .PAG), scripts MultiM (^DESSIN, .DES, .MLM) ou dossiers",
+    )
+    parser.add_argument(
+        "--server",
+        metavar="PATH",
+        help="Démarrer un serveur MultiM local (dossier OB1, dossier MLM ou fichier ACCUEIL.MLM)",
     )
     parser.add_argument(
         "--color",
@@ -1388,6 +1658,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     app.setApplicationName("VTEX")
     app.setStyleSheet(DARK_STYLESHEET)
 
-    win = VTexMainWindow(files=files, start_color=parsed.color)
+    server_target = Path(parsed.server) if parsed.server else None
+    # Also auto-enter Server Mode if user directly passed an interactive .MLM file (e.g. ACCUEIL.MLM)
+    if (
+        server_target is None
+        and len(parsed.files) == 1
+        and Path(parsed.files[0]).is_file()
+        and Path(parsed.files[0]).suffix.lower() == ".mlm"
+    ):
+        server_target = Path(parsed.files[0])
+
+    win = VTexMainWindow(
+        files=files, start_color=parsed.color, server_target=server_target
+    )
     win.show()
     return app.exec()

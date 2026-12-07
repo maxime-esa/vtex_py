@@ -26,6 +26,9 @@ Here is a vintage recording (probably from 1990) of a live chat session on a Min
 - **MultiM Multi-Page Animations & Scripts**:
   - Parses **MultiM v2.26** sequence files (such as extensionless `^DESSIN` / `^DESSINB` scripts referencing `.001`..`.NNN` Videotex page sequences) as well as `.DES` / `.MLM` MultiM drawing scripts (`^LOCATE`, `^LIGNE`, `^FF`, `^GRAPH`, `^TEXTE`, `^*`, `^$`, `^REP`, `^AFFICHE`, `^DELAY`, `^PAUSE`, and numeric command IDs).
   - Automatic animated playback with speed selection (`300 bauds (¼×)`, `600 bauds (½×)`, `1200 bauds`, `4800 bauds`, or instant slideshow), frame slider, Play/Pause (`F2`), frame stepping (`Ctrl+Left` / `Ctrl+Right`), and loop toggle.
+- **Local MultiM v2.26 Server & Full Minitel Keypad**:
+  - Complete **MultiM `.MLM`** script interpreter (variables, `A`/`X` registers, `^DEFCHAMPS`/`^EDIT`/`^LISTE` forms & readers, `^GOTO`/`^GOSUB`/`^CLE`/`^DO`..`^ENDDO`, conditionals, 475-byte `.USR` user database `^USER`, `.MSS`/`.MSG` mailboxes, and `.TXT` boards).
+  - Built-in Minitel function keypad (`SOMMAIRE`, `ANNULATION`, `RETOUR`, `RÉPÉTITION`, `GUIDE`, `CORRECTION`, `SUITE`, `ENVOI`, `CONNEXION/FIN`) usable via mouse or keyboard shortcuts, with selectable output baud rate (`Instant`, `4800 baud`, `1200 baud`).
 - **Single-File Animation Recording**: Record the progressive rendering of any MultiM animation (or single `.VDT` page at any baud rate) into a single lossless **Animated GIF (`.gif`)**, **Animated WebP (`.webp`)**, **APNG (`.apng`)**, or **MP4 / WebM** video (when `ffmpeg` is installed) — from both the GUI (`⏺ Enregistrer...` / `Fichier -> Enregistrer l'animation`) and the CLI (`--record`, `--speed`).
 - **Desktop & CLI Ergonomics**: File/folder picker, drag-and-drop, clickable page list, and crisp PNG screenshot export (both GUI and headless CLI, with `--frame N` for MultiM animations).
 
@@ -49,6 +52,10 @@ pip install -r requirements.txt
 # Open a MultiM multi-page animation script or a folder containing .VDT & MultiM files
 ./vtex.py path/to/GEN --color
 ./vtex.py path/to/vdt_folder/
+
+# Launch a local MultiM server (server root, MLM folder, or ACCUEIL.MLM)
+./vtex.py --server path/to/OB1 --color
+./vtex.py path/to/OB1/MLM/ACCUEIL.MLM --color
 
 # Headless PNG export (default scale 2 => 640x500; use --frame N for MultiM sequences)
 ./vtex.py path/to/page.vdt --color --export-png page.png --scale 2
@@ -76,6 +83,20 @@ pip install -r requirements.txt
 | `F10` / `Alt+X` / `Alt+Q` | Quit |
 | ASCII / `Esc` / `Ctrl+*` | Forwarded directly to the Minitel 2 emulator (e.g. `Esc` `T` `Space`, `Ctrl+L`) |
 
+### Minitel Keys in Local MultiM Server Mode
+
+| PC Key | Minitel Key |
+| --- | --- |
+| `Enter` | `ENVOI` |
+| `F3` | `SOMMAIRE` |
+| `PgDn` / `F4` | `SUITE` |
+| `PgUp` / `F5` | `RETOUR` |
+| `F6` | `RÉPÉTITION` |
+| `F7` | `GUIDE` |
+| `Esc` / `F8` | `ANNULATION` |
+| `Backspace` | `CORRECTION` |
+| `F9` | `CONNEXION / FIN` |
+
 ## Project Structure
 
 - `vtex.py` — Executable CLI & GUI entry point.
@@ -83,6 +104,9 @@ pip install -r requirements.txt
 - `vtex_py/vdtdisp.py` — 40×25 display RAM, complement map, DRCS storage, serial attribute propagation, and character inspection helpers.
 - `vtex_py/emulm2.py` — Minitel 2 Videotex state machine and terminal emulator.
 - `vtex_py/multim.py` — MultiM v2.26 script parser and multi-page animation (`^DESSIN` / `^DESSINB` / `.DES` / `.MLM`) compiler.
+- `vtex_py/mlm_interp.py` — Complete MultiM v2.26 server script interpreter (`.MLM`).
+- `vtex_py/mlm_users.py` — MultiM 475-byte `.USR` user database and `.MSS`/`.MSG`/`.TXT` mailbox/board file manager.
+- `vtex_py/keypad.py` — PySide6 Minitel function keypad and local server control widget.
 - `vtex_py/recorder.py` — Single-file animation recorder (`.gif`, `.webp`, `.apng`, and optional `ffmpeg` `.mp4`/`.webm`).
 - `vtex_py/screen.py` — PySide6 `MinitelScreenWidget` renderer with blinking, block cursor, click-to-inspect, and PNG export.
 - `vtex_py/inspector.py` — PySide6 `CharInspectorWidget` showing cursor coordinates, 8×10 matrix, and Videotex attributes.

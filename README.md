@@ -26,6 +26,9 @@ Voici un enregistrement d'époque (probablement 1990) d'un chat sur un serveur M
 - **Animations multi-pages et scripts MultiM** :
   - Analyse les fichiers de séquences **MultiM v2.26** (tels que les scripts sans extension `^DESSIN` / `^DESSINB` enchaînant les pages `.001`..`.NNN`) ainsi que les scripts de dessin MultiM `.DES` / `.MLM` (`^LOCATE`, `^LIGNE`, `^FF`, `^GRAPH`, `^TEXTE`, `^*`, `^$`, `^REP`, `^AFFICHE`, `^DELAY`, `^PAUSE`, et identifiants numériques de commandes).
   - Lecture animée automatique avec sélection de vitesse (`300 bauds (¼×)`, `600 bauds (½×)`, `1200 bauds`, `4800 bauds` ou diaporama instantané), barre de progression, Lecture/Pause (`F2`), navigation pas à pas (`Ctrl+Gauche` / `Ctrl+Droite`) et mode boucle.
+- **Serveur MultiM v2.26 local & Clavier Minitel complet** :
+  - Interpréteur complet du langage **MultiM `.MLM`** (variables, registres `A`/`X`, champs `^DEFCHAMPS`/`^EDIT`/`^LISTE`, branchements `^GOTO`/`^GOSUB`/`^CLE`/`^DO`..`^ENDDO`, conditions `^IF`/`^IFA*`/`^IFX*`, gestion des utilisateurs `.USR` 475 octets `^USER`, boîtes aux lettres `.MSS`/`.MSG` et rubriques `.TXT`).
+  - Clavier de fonctions Minitel intégré (`SOMMAIRE`, `ANNULATION`, `RETOUR`, `RÉPÉTITION`, `GUIDE`, `CORRECTION`, `SUITE`, `ENVOI`, `CONNEXION/FIN`) utilisable à la souris ou au clavier, avec débit configurable (`Instantané`, `4800 bauds`, `1200 bauds`).
 - **Enregistrement d'animation dans un seul fichier** : enregistrez le rendu progressif de toute animation MultiM (ou d'une page `.VDT` à n'importe quel débit) dans un seul fichier sans perte **GIF animé (`.gif`)**, **WebP animé (`.webp`)**, **APNG (`.apng`)**, ou vidéo **MP4 / WebM** (si `ffmpeg` est installé) — aussi bien depuis l'interface graphique (`⏺ Enregistrer...` / `Fichier -> Enregistrer l'animation`) qu'en ligne de commande (`--record`, `--speed`).
 - **Ergonomie bureau & ligne de commande** : sélecteur de fichiers/dossiers, glisser-déposer, liste cliquable des pages et export PNG net (en mode graphique ou en ligne de commande, avec `--frame N` pour les séquences MultiM).
 
@@ -49,6 +52,10 @@ pip install -r requirements.txt
 # Ouvrir un script d'animation multi-pages MultiM ou un dossier contenant des fichiers .VDT et MultiM
 ./vtex.py chemin/vers/GEN --color
 ./vtex.py chemin/vers/dossier_vdt/
+
+# Lancer un serveur MultiM local (dossier racine, dossier MLM ou fichier ACCUEIL.MLM)
+./vtex.py --server chemin/vers/OB1 --color
+./vtex.py chemin/vers/OB1/MLM/ACCUEIL.MLM --color
 
 # Export PNG en ligne de commande (échelle 2 par défaut => 640x500 ; --frame N pour les séquences MultiM)
 ./vtex.py chemin/vers/page.vdt --color --export-png page.png --scale 2
@@ -76,6 +83,20 @@ pip install -r requirements.txt
 | `F10` / `Alt+X` / `Alt+Q` | Quitter |
 | ASCII / `Échap` / `Ctrl+*` | Transmis directement à l'émulateur Minitel 2 (ex. `Échap` `T` `Espace`, `Ctrl+L`) |
 
+### Touches Minitel en mode Serveur MultiM
+
+| Touche PC | Touche Minitel |
+| --- | --- |
+| `Entrée` | `ENVOI` |
+| `F3` | `SOMMAIRE` |
+| `PgDn` / `F4` | `SUITE` |
+| `PgUp` / `F5` | `RETOUR` |
+| `F6` | `RÉPÉTITION` |
+| `F7` | `GUIDE` |
+| `Échap` / `F8` | `ANNULATION` |
+| `Retour arrière` | `CORRECTION` |
+| `F9` | `CONNEXION / FIN` |
+
 ## Architecture du projet
 
 - `vtex.py` — Point d'entrée exécutable CLI & GUI.
@@ -83,6 +104,9 @@ pip install -r requirements.txt
 - `vtex_py/vdtdisp.py` — RAM d'affichage 40×25, carte des compléments, mémoire DRCS, propagation des attributs série et fonctions d'inspection.
 - `vtex_py/emulm2.py` — Automate Vidéotex et émulateur de terminal Minitel 2.
 - `vtex_py/multim.py` — Analyseur de scripts MultiM v2.26 et compilateur d'animations multi-pages (`^DESSIN` / `^DESSINB` / `.DES` / `.MLM`).
+- `vtex_py/mlm_interp.py` — Interpréteur complet du langage serveur MultiM v2.26 (`.MLM`).
+- `vtex_py/mlm_users.py` — Gestionnaire de base utilisateurs MultiM (`.USR` 475 octets) et de boîtes aux lettres / rubriques (`.MSS`, `.MSG`, `.TXT`).
+- `vtex_py/keypad.py` — Clavier de fonctions Minitel PySide6 et barre de contrôle du serveur local.
 - `vtex_py/recorder.py` — Enregistreur d'animations dans un seul fichier (`.gif`, `.webp`, `.apng`, et `.mp4`/`.webm` via `ffmpeg`).
 - `vtex_py/screen.py` — Widget PySide6 `MinitelScreenWidget` avec clignotement, curseur bloc, clic d'inspection et export PNG.
 - `vtex_py/inspector.py` — Widget PySide6 `CharInspectorWidget` affichant les coordonnées curseur, la matrice 8×10 et les attributs Vidéotex.
